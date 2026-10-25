@@ -44,3 +44,6 @@ src/lib/testSupabase.js
 # Local Supabase diagnostic files
 src/ConnectionTest.jsx
 src/lib/testSupabase.js
+
+# Local editor settings
+.vscode/
