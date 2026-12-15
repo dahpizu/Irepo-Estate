@@ -4,7 +4,7 @@ import {
   ClipboardCheck, Search, Bell, Plus, Menu, X, ChevronDown,
   MapPin, Building2, UserRound, Clock, Download, Filter,
   CheckCircle2, AlertCircle, LogOut, Settings, QrCode,
-  ArrowUpRight, Activity
+  ArrowUpRight, Activity, KeyRound
 } from 'lucide-react'
 import './App.css'
 import { supabase } from './lib/supabase'
@@ -12,6 +12,11 @@ import { Empty, PropertyTable, Status } from './components/RecordDisplay'
 
 // Only central admins open this page, so load it on demand.
 const CensusCampaigns = lazy(() => import('./components/CensusCampaigns'))
+const AccessCodeModal = lazy(() => import('./components/AccessCodeModal'))
+const AccessLogs = lazy(() => import('./components/AccessLogs'))
+const GateCheck = lazy(() => import('./components/GateCheck'))
+
+const pageLoading = <div className="empty-state"><p>Loading…</p></div>
 
 const zones = ['All Zones', 'Zone A', 'Zone B', 'Zone C', 'Zone D']
 
@@ -61,6 +66,7 @@ function App() {
   const [modal, setModal] = useState('')
   const [notice, setNotice] = useState('')
   const [securityCredentials, setSecurityCredentials] = useState(null)
+  const [accessCodeResident, setAccessCodeResident] = useState(null)
   const [form, setForm] = useState({})
   const [cloudPropertiesLoaded, setCloudPropertiesLoaded] = useState(false)
   const [cloudPropertyError, setCloudPropertyError] = useState('')
@@ -76,6 +82,8 @@ function App() {
     currentRole === 'central_admin' ||
     (currentRole === 'zone_admin' && Boolean(currentZoneId))
   )
+  const canManageAccessCodes = Boolean(supabase) &&
+    ['central_admin', 'zone_admin'].includes(currentRole)
   const canReviewBuildings = Boolean(supabase) &&
     ['central_admin', 'zone_admin'].includes(currentRole)
 
@@ -578,7 +586,7 @@ function App() {
 
       const { data, error } = await supabase
         .from('residents')
-        .select('id, zone_id, property_id, full_name, phone, resident_type, occupation, employment_status, skills_services, job_opportunities_opt_in, status, created_at')
+        .select('id, zone_id, property_id, full_name, phone, resident_type, occupation, employment_status, skills_services, job_opportunities_opt_in, status, person_code, created_at')
         .order('created_at', { ascending: false })
 
       if (cancelled) return
@@ -651,7 +659,9 @@ function App() {
         employmentStatus: item.employment_status || '',
         skillsServices: item.skills_services || '',
         jobOpportunitiesOptIn: item.job_opportunities_opt_in ?? false,
-        status: statusLabels[item.status] || item.status
+        status: statusLabels[item.status] || item.status,
+        rawStatus: item.status,
+        personCode: item.person_code || ''
       }))
 
       setResidents(liveResidents)
@@ -2101,28 +2111,7 @@ function App() {
           </div>}
 
           {page === 'Dashboard' && (currentRole === 'security_officer' ? (
-            <section className="panel data-panel">
-              <div className="panel-heading">
-                <div>
-                  <h2>Security Operations</h2>
-                  <p>Welcome, {currentFullName || 'Security Officer'}.</p>
-                </div>
-                <span className="count-pill">Security role</span>
-              </div>
-              <div className="role-notice">
-                <ShieldCheck size={20} />
-                <span>
-                  <strong>Security workspace</strong>
-                  <br />
-                  Your account is assigned to estate security. Census records and administrative tools are not available in this workspace.
-                </span>
-              </div>
-              <div className="empty-state">
-                <QrCode size={28} />
-                <p>Live gate verification is not connected yet.</p>
-                <small>QR scanning, visitor check-in and live gate transaction records are still under development. Do not use this screen as proof of a live security check.</small>
-              </div>
-            </section>
+            <Suspense fallback={pageLoading}><GateCheck officerName={currentFullName} /></Suspense>
           ) : <>
             <div className="stats-grid">{counts.map(card => <div className="stat-card" key={card.label}>
               <div className="stat-top"><span>{card.label}</span><div className={`stat-icon ${card.color}`}><card.icon size={19} /></div></div>
@@ -2131,7 +2120,6 @@ function App() {
             <div className="dashboard-grid">
               <section className="panel zone-panel"><div className="panel-heading"><div><h2>Zone census progress</h2><p>Approval status across the four estate zones</p></div><button className="text-button" onClick={() => setPage('Properties')}>View records <ArrowUpRight size={15} /></button></div>
                 <div className="zone-list">{zoneStats.map((item, index) => <div className="zone-row" key={item.name}><div className={`zone-badge zone-${index}`}>{String.fromCharCode(65 + index)}</div><div className="zone-details"><div className="zone-line"><strong>{item.name}</strong><span>{item.approved} of {item.total} approved</span></div><div className="progress-track"><div className="progress-fill" style={{ width: `${item.percent}%` }} /></div></div><span className="zone-percent">{item.percent}%</span></div>)}</div>
-                <div className="panel-footnote"><AlertCircle size={15} /> Sample figures are for demonstration only.</div>
               </section>
               <section className="panel approval-panel"><div className="panel-heading"><div><h2>Pending approvals</h2><p>Items requiring administrator review</p></div><span className="count-pill">{approvals.length} pending</span></div>
                 {approvals.length ? <div className="approval-list">{approvals.slice(0, 4).map(item => <div className="approval-row" key={item.id}><div className="approval-icon"><ClipboardCheck size={18} /></div><div className="approval-info"><strong>{item.title}</strong><span>{item.subtitle}</span><small><Clock size={12} /> {item.stage}</small></div></div>)}</div> : <div className="empty-state"><CheckCircle2 size={28} /><p>No pending approvals</p></div>}
@@ -2139,7 +2127,6 @@ function App() {
               </section>
             </div>
             <section className="panel recent-panel"><div className="panel-heading"><div><h2>Recently registered properties</h2><p>Latest property census records</p></div><button className="text-button" onClick={() => setPage('Properties')}>View all <ArrowUpRight size={15} /></button></div><PropertyTable items={[...properties].slice(-4).reverse()} onDelete={removeProperty} compact /></section>
-            <div className="disclaimer"><AlertCircle size={16} /><span><strong>Demo environment:</strong> Records are saved locally in this browser only. Authentication, cloud database synchronisation and live gate verification have not been connected yet.</span></div>
           </>)}
 
           {page === 'Street Management' && (
@@ -2265,7 +2252,7 @@ function App() {
 
           {page === 'Properties' && <section className="panel data-panel"><div className="panel-heading"><div><h2>Property register</h2><p>{filteredProperties.length} records found</p></div><span className="count-pill">4 zones</span></div><PropertyTable items={filteredProperties} onDelete={removeProperty} /></section>}
 
-          {page === 'Residents' && <section className="panel data-panel"><div className="panel-heading"><div><h2>People register</h2><p>{filteredResidents.length} residents, landlords and tenants</p></div></div><div className="table-scroll"><table><thead><tr><th>PERSON</th><th>PROPERTY</th><th>ZONE</th><th>ROLE</th><th>PHONE</th><th>STATUS</th></tr></thead><tbody>{filteredResidents.map(p => <tr key={p.id}><td><div className="person-cell"><div className="mini-avatar"><UserRound size={15} /></div><strong>{p.name}</strong></div></td><td className="code-cell">{p.property}</td><td>{p.zone}</td><td>{p.role}</td><td>{p.phone}</td><td><Status value={p.status} /></td></tr>)}</tbody></table>{filteredResidents.length === 0 && <Empty />}</div></section>}
+          {page === 'Residents' && <section className="panel data-panel"><div className="panel-heading"><div><h2>People register</h2><p>{filteredResidents.length} residents, landlords and tenants</p></div></div><div className="table-scroll"><table><thead><tr><th>PERSON</th><th>PROPERTY</th><th>ZONE</th><th>ROLE</th><th>PHONE</th><th>STATUS</th>{canManageAccessCodes && <th>ACCESS</th>}</tr></thead><tbody>{filteredResidents.map(p => <tr key={p.id}><td><div className="person-cell"><div className="mini-avatar"><UserRound size={15} /></div><strong>{p.name}</strong></div></td><td className="code-cell">{p.property}</td><td>{p.zone}</td><td>{p.role}</td><td>{p.phone}</td><td><Status value={p.status} /></td>{canManageAccessCodes && <td>{p.rawStatus === 'approved' ? <button type="button" className="text-button" onClick={() => setAccessCodeResident(p)}><KeyRound size={13} /> Access code</button> : <span className="muted-cell">After approval</span>}</td>}</tr>)}</tbody></table>{filteredResidents.length === 0 && <Empty />}</div></section>}
 
           {page === 'Households' && <section className="panel data-panel">
             <div className="panel-heading">
@@ -2463,13 +2450,15 @@ function App() {
             </div>
           </section>}
 
-          {page === 'Access Logs' && <section className="panel data-panel"><div className="panel-heading"><div><h2>Gate access activity</h2><p>Illustrative access events for the security module</p></div><span className="count-pill">Sample data</span></div><div className="table-scroll"><table><thead><tr><th>TIME</th><th>GATE</th><th>EVENT</th><th>REFERENCE</th><th>RESULT</th></tr></thead><tbody><tr><td>Today, 08:42</td><td>Vehicle gate</td><td>Resident vehicle entry</td><td className="code-cell">ABC-123-XY</td><td><Status value="Approved" /></td></tr><tr><td>Today, 09:15</td><td>Pedestrian gate</td><td>Visitor check-in</td><td className="code-cell">VIS-DEMO-001</td><td><Status value="Pending" /></td></tr><tr><td>Today, 10:03</td><td>Vehicle gate</td><td>Vehicle registration check</td><td className="code-cell">KJA-456-AB</td><td><Status value="Approved" /></td></tr></tbody></table></div><div className="role-notice"><AlertCircle size={17} /><span>These are fictional demonstration entries. Live QR scanning, visitor invitations and auditable gate transactions are not enabled yet.</span></div></section>}
+          {page === 'Access Logs' && <Suspense fallback={pageLoading}><AccessLogs /></Suspense>}
 
           <footer className="footer"><span>© 2026 Irepo Estate Management</span><span>Estate Census & Security System <span className="footer-separator">·</span> Stage 1</span></footer>
         </div>
       </main>
 
       {notice && <div className="toast"><CheckCircle2 size={18} />{notice}</div>}
+
+      {accessCodeResident && <Suspense fallback={null}><AccessCodeModal resident={accessCodeResident} onClose={() => setAccessCodeResident(null)} notify={notify} /></Suspense>}
 
       {securityCredentials && <div className="modal-backdrop" role="presentation">
         <section className="modal" role="dialog" aria-modal="true" aria-labelledby="security-credentials-title">

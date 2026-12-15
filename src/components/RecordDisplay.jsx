@@ -1,7 +1,7 @@
 import { Church, Factory, House, Search, Store, Trash2 } from 'lucide-react'
 
 export function Status({ value }) {
-  const className = value === 'Approved' || value === 'Active' || value === 'Registered' ? 'approved' : value === 'Pending' ? 'pending' : 'draft'
+  const className = value === 'Approved' || value === 'Active' || value === 'Registered' || value === 'Allowed' ? 'approved' : value === 'Pending' ? 'pending' : value === 'Denied' || value === 'Rejected' ? 'denied' : 'draft'
   return <span className={`status-badge ${className}`}><span />{value}</span>
 }
 

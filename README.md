@@ -55,8 +55,20 @@ supabase db push                      # apply migrations
 supabase functions deploy <name>      # deploy an edge function
 ```
 
-Note: the base tables (`profiles`, `zones`, `streets`, `properties`, `buildings`,
-`residents`, `households`, `vehicles`, `approvals`, `census_submissions`,
-`zone_census_settings`) were created in the Supabase dashboard and are not yet in
-`supabase/migrations`. Capture them with `supabase db pull` so the database can
-be rebuilt from this repo.
+`supabase/schema_snapshot.sql` is a schema-only dump of the live database
+(15 Dec 2026). Several base tables were created in the Supabase dashboard rather
+than through migrations, so treat the snapshot as the reference for the full
+schema. Refresh it after schema changes with:
+
+```
+/usr/local/opt/libpq/bin/pg_dump --schema-only --schema=public --schema=private \
+  --no-owner --no-privileges "<session pooler URI without password>" > supabase/schema_snapshot.sql
+```
+
+## Gate access codes
+
+- Each approved resident can be issued one random code (e.g. `K7P4-M2XQ`) with a
+  QR code and printable card: Residents page → Access code.
+- Security officers check codes on their dashboard; every check is written to
+  `gate_access_logs` and shown on the Access Logs page.
+- Database side: `supabase/migrations/20261215120000_add_resident_access_codes.sql`.
