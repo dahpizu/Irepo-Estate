@@ -42,14 +42,6 @@ export default function Auth({ children }) {
       if (!data?.session) setProfileLoading(false);
 
       const result = supabase.auth.onAuthStateChange((event, nextSession) => {
-        console.log(
-          'IREPO auth event:',
-          event,
-          'userId:',
-          nextSession?.user?.id ?? null,
-          'time:',
-          new Date().toISOString()
-        )
         if (!alive) return;
 
         setSession(nextSession);
@@ -60,7 +52,6 @@ export default function Auth({ children }) {
           return;
         }
 
-        console.log('IREPO profile reset by auth event:', event);
         setProfile(null);
         setProfileLoading(Boolean(nextSession));
 

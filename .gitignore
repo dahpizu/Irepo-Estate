@@ -7,14 +7,17 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+# Dependencies and build output
 node_modules
 dist
 dist-ssr
-*.local
 
-# Editor directories and files
-.vscode/*
-!.vscode/extensions.json
+# Local environment (Supabase keys live in .env.local)
+*.local
+.env.local
+
+# Editor and OS files
+.vscode/
 .idea
 .DS_Store
 *.suo
@@ -22,28 +25,19 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
-.env.local
 
 # Supabase local temporary metadata
 supabase/.temp/
 
-# Local source-code recovery copies
+# Local recovery copies (use git commits instead)
+backups/
 *.backup*
 *.before-*
 *.bak
+*.vehicle-backup
 *.old
 *~
 
-# Additional local recovery backups
-*.vehicle-backup
-
 # Local Supabase diagnostic files
 src/ConnectionTest.jsx
 src/lib/testSupabase.js
-
-# Local Supabase diagnostic files
-src/ConnectionTest.jsx
-src/lib/testSupabase.js
-
-# Local editor settings
-.vscode/
