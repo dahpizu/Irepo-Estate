@@ -14,8 +14,6 @@ export default function Auth({ children }) {
   const [password, setPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [fullName, setFullName] = useState('');
-  const [isSignup, setIsSignup] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -131,20 +129,7 @@ export default function Auth({ children }) {
     setBusy(true);
 
     try {
-      if (isSignup) {
-        const { error } = await supabase.auth.signUp({
-          email: email.trim().toLowerCase(),
-          password,
-          options: { data: { full_name: fullName.trim() } },
-        });
-
-        if (error) throw error;
-
-        setMessage(
-          'Account request created. Check your email if confirmation is required. An administrator must assign your estate role before you can access estate records.'
-        );
-        setIsSignup(false);
-      } else if (loginMode === 'security') {
+      if (loginMode === 'security') {
         const { data, error } = await supabase.functions.invoke('security-login', {
           body: {
             username: username.trim().toUpperCase(),
@@ -350,43 +335,28 @@ export default function Auth({ children }) {
       <section className="auth-card">
         <div className="auth-logo"><ShieldCheck size={32} /></div>
         <p className="auth-eyebrow">IREPO ESTATE</p>
-        <h1>{isSignup ? 'Request an account' : 'Welcome back'}</h1>
+        <h1>Welcome back</h1>
         <p className="auth-subtitle">Census and Security Management System</p>
 
-        {!isSignup && (
-          <div className="auth-login-modes" role="group" aria-label="Sign-in method">
-            <button
-              type="button"
-              className={loginMode === 'email' ? 'active' : ''}
-              onClick={() => { setLoginMode('email'); setMessage(''); }}
-            >
-              Email login
-            </button>
-            <button
-              type="button"
-              className={loginMode === 'security' ? 'active' : ''}
-              onClick={() => { setLoginMode('security'); setMessage(''); }}
-            >
-              Security username
-            </button>
-          </div>
-        )}
+        <div className="auth-login-modes" role="group" aria-label="Sign-in method">
+          <button
+            type="button"
+            className={loginMode === 'email' ? 'active' : ''}
+            onClick={() => { setLoginMode('email'); setMessage(''); }}
+          >
+            Email login
+          </button>
+          <button
+            type="button"
+            className={loginMode === 'security' ? 'active' : ''}
+            onClick={() => { setLoginMode('security'); setMessage(''); }}
+          >
+            Security username
+          </button>
+        </div>
 
         <form onSubmit={handleSubmit}>
-          {isSignup && (
-            <label>
-              Full name
-              <input
-                value={fullName}
-                onChange={event => setFullName(event.target.value)}
-                required
-                autoComplete="name"
-                placeholder="Enter your full name"
-              />
-            </label>
-          )}
-
-          {isSignup || loginMode === 'email' ? (
+          {loginMode === 'email' ? (
             <label>
               Email address
               <input
@@ -420,9 +390,8 @@ export default function Auth({ children }) {
                 value={password}
                 onChange={event => setPassword(event.target.value)}
                 required
-                minLength={isSignup ? 8 : undefined}
-                autoComplete={isSignup ? 'new-password' : 'current-password'}
-                placeholder={isSignup ? 'At least 8 characters' : 'Enter your password'}
+                autoComplete="current-password"
+                placeholder="Enter your password"
               />
               <button
                 type="button"
@@ -438,27 +407,13 @@ export default function Auth({ children }) {
           {message && <p className="auth-message" role="status">{message}</p>}
 
           <button className="auth-submit" type="submit" disabled={busy}>
-            {busy ? 'Please wait…' : isSignup ? 'Request account' : 'Sign in'}
+            {busy ? 'Please wait…' : 'Sign in'}
           </button>
         </form>
 
-        <button
-          className="auth-toggle"
-          type="button"
-          onClick={() => {
-            setIsSignup(value => !value);
-            setLoginMode('email');
-            setMessage('');
-          }}
-        >
-          {isSignup
-            ? 'Already have an account? Sign in'
-            : 'Need an account? Request access'}
-        </button>
-
         <p className="auth-footnote">
-          New accounts require an administrator to assign the appropriate estate role.
-          Security officers use their assigned username.
+          Staff accounts are created by an estate administrator.
+          Security officers sign in with their assigned username.
         </p>
       </section>
     </main>

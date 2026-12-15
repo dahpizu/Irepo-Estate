@@ -6,13 +6,29 @@ officers, and run census campaigns with a zone → central approval workflow.
 
 Built with React 19 + Vite, backed by Supabase (Postgres, Auth, Edge Functions).
 
-## Roles
+## Who can do what
 
-| Role | Access |
-| --- | --- |
-| `central_admin` | Whole estate, census campaigns, final approvals |
-| `zone_admin` | Their own zone; first-stage approvals |
-| `security_officer` | Dashboard only; signs in with a username, not an email |
+| | Central admin | Zone admin | Census officer | Security officer |
+| --- | --- | --- | --- | --- |
+| Zones covered | All | Own zone only | Own zone, only while assigned to an active census campaign | Whole estate (gate only) |
+| See census records (properties, buildings, people, households, vehicles) | ✅ | ✅ | ✅ | ❌ |
+| Add / edit census records | ✅ | ✅ | ✅ drafts only; can't change reviewed records | ❌ |
+| Approve / reject records | ✅ | ✅ | ❌ | ❌ |
+| Delete records | ✅ | ✅ | ❌ | ❌ |
+| Street management | ✅ | ✅ | ❌ | ❌ |
+| Census campaigns | ✅ | ❌ | ❌ | ❌ |
+| Staff & security accounts | ✅ | ✅ own zone | ❌ | ❌ |
+| Issue / cancel resident access codes (approved residents only) | ✅ | ✅ | ❌ | ❌ |
+| Check access codes at the gate | ✅ | ❌ | ❌ | ✅ |
+| Read gate logs | ✅ all | ✅ own zone | ❌ | own checks (chief: all) |
+| Change own role, zone or account status | ❌ | ❌ | ❌ | ❌ |
+
+- Gate log entries are written only by the code-check function, so nobody can add a fake entry.
+- A resident who stops being approved loses their access code automatically.
+- There is no public sign-up. Staff accounts are created by admins; accounts with
+  role `pending` see only a "waiting for setup" message.
+- These rules are enforced in the database (RLS policies, triggers and functions),
+  not just hidden in the app.
 
 ## Local setup
 

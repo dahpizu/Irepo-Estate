@@ -214,3 +214,4 @@ tbody td:first-child{padding-left:21px}
   #printable-access-card,#printable-access-card *{visibility:visible}
   #printable-access-card{position:fixed;top:20mm;left:50%;transform:translateX(-50%);width:86mm;border:1px solid #999}
 }
+.load-error-banner{display:flex;align-items:center;gap:9px;margin:12px 24px 0;padding:11px 14px;border-radius:8px;background:#fff1f0;border:1px solid #f6c9c5;color:#9b2c2c;font-size:12px}

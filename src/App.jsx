@@ -15,10 +15,23 @@ const CensusCampaigns = lazy(() => import('./components/CensusCampaigns'))
 const AccessCodeModal = lazy(() => import('./components/AccessCodeModal'))
 const AccessLogs = lazy(() => import('./components/AccessLogs'))
 const GateCheck = lazy(() => import('./components/GateCheck'))
+const CensusReviewQueue = lazy(() => import('./components/CensusReviewQueue'))
 
 const pageLoading = <div className="empty-state"><p>Loading…</p></div>
 
 const zones = ['All Zones', 'Zone A', 'Zone B', 'Zone C', 'Zone D']
+
+// Which pages each role can open. Central admins can open every page.
+const rolePages = {
+  zone_admin: ['Dashboard', 'Properties', 'Buildings', 'Residents', 'Households', 'Vehicles', 'Street Management', 'Staff & Security', 'Approvals', 'Access Logs'],
+  census_officer: ['Dashboard', 'Properties', 'Buildings', 'Residents', 'Households', 'Vehicles'],
+  security_officer: ['Dashboard']
+}
+
+function canOpenPage(role, pageId) {
+  if (role === 'central_admin') return true
+  return (rolePages[role] || ['Dashboard']).includes(pageId)
+}
 
 const navGroups = [
   { label: 'OVERVIEW', items: [{ id: 'Dashboard', icon: LayoutDashboard }, { id: 'Properties', icon: House }, { id: 'Buildings', icon: Building2 }, { id: 'Residents', icon: Users }, { id: 'Households', icon: Users }, { id: 'Vehicles', icon: Car }] },
@@ -68,16 +81,17 @@ function App() {
   const [securityCredentials, setSecurityCredentials] = useState(null)
   const [accessCodeResident, setAccessCodeResident] = useState(null)
   const [form, setForm] = useState({})
-  const [cloudPropertiesLoaded, setCloudPropertiesLoaded] = useState(false)
+  const [, setCloudPropertiesLoaded] = useState(false)
   const [cloudPropertyError, setCloudPropertyError] = useState('')
-  const [cloudPropertyCount, setCloudPropertyCount] = useState(null)
-  const [cloudResidentsLoaded, setCloudResidentsLoaded] = useState(false)
+  const [, setCloudPropertyCount] = useState(null)
+  const [, setCloudResidentsLoaded] = useState(false)
   const [cloudResidentError, setCloudResidentError] = useState('')
-  const [cloudVehiclesLoaded, setCloudVehiclesLoaded] = useState(false)
+  const [, setCloudVehiclesLoaded] = useState(false)
   const [cloudVehicleError, setCloudVehicleError] = useState('')
 
-  // Security officers only ever see the dashboard.
-  const page = currentRole === 'security_officer' ? 'Dashboard' : requestedPage
+  // Fall back to the dashboard if the role cannot open the requested page.
+  const page = canOpenPage(currentRole, requestedPage) ? requestedPage : 'Dashboard'
+  const isAdmin = ['central_admin', 'zone_admin'].includes(currentRole)
   const canViewStaff = Boolean(supabase) && (
     currentRole === 'central_admin' ||
     (currentRole === 'zone_admin' && Boolean(currentZoneId))
@@ -650,6 +664,7 @@ function App() {
 
       const liveResidents = (data || []).map(item => ({
         id: item.id,
+        zoneId: item.zone_id,
         name: item.full_name,
         property: propertyCodes[item.property_id] || 'Unknown property',
         zone: zoneNames[item.zone_id] || 'Unknown Zone',
@@ -779,6 +794,8 @@ function App() {
           zone: zoneById[item.zone_id] || 'Unknown Zone',
           type: typeLabels[String(item.vehicle_type).toLowerCase()] || item.vehicle_type,
           status: statusLabels[String(item.status).toLowerCase()] || item.status,
+          rawStatus: item.status,
+          zoneId: item.zone_id,
           qrToken: item.qr_token
         }
       })
@@ -1047,6 +1064,19 @@ function App() {
       return matchesSearch && matchesRole && matchesZone
     })
   }, [canViewStaff, staff, search, staffRoleFilter, staffZoneFilter])
+
+  const censusReviewItems = [
+    ...residents.map(item => ({ kind: 'residents', key: `r-${item.id}`, id: item.id, zoneId: item.zoneId, zone: item.zone, rawStatus: item.rawStatus, title: item.name, detail: `${item.role} · ${item.property}` })),
+    ...households.map(item => ({ kind: 'households', key: `h-${item.id}`, id: item.id, zoneId: item.zoneId, zone: item.zone, rawStatus: item.status, title: item.code, detail: `${item.size} ${item.size === 1 ? 'person' : 'people'} · ${item.property}` })),
+    ...vehicles.map(item => ({ kind: 'vehicles', key: `v-${item.id}`, id: item.id, zoneId: item.zoneId, zone: item.zone, rawStatus: item.rawStatus, title: item.plate, detail: `${item.owner} · ${item.property}` }))
+  ]
+
+  function handleCensusReviewed(kind, id, rawStatus) {
+    const label = rawStatus === 'approved' ? 'Approved' : 'Rejected'
+    if (kind === 'residents') setResidents(old => old.map(item => item.id === id ? { ...item, rawStatus, status: label } : item))
+    if (kind === 'households') setHouseholds(old => old.map(item => item.id === id ? { ...item, status: rawStatus } : item))
+    if (kind === 'vehicles') setVehicles(old => old.map(item => item.id === id ? { ...item, rawStatus, status: label } : item))
+  }
 
   function notify(message) {
     setNotice(message)
@@ -2023,7 +2053,7 @@ function App() {
         <div className="nav-scroll">
           {navGroups.map(group => <div className="nav-group" key={group.label}>
             <p className="nav-label">{group.label}</p>
-            {group.items.filter(item => currentRole === 'security_officer' ? item.id === 'Dashboard' : item.id !== 'Census Campaigns' || currentRole === 'central_admin').map(item => <button key={item.id} className={`nav-item ${page === item.id ? 'active' : ''}`} onClick={() => { setPage(item.id); setSearch(''); setMobileMenu(false) }}>
+            {group.items.filter(item => canOpenPage(currentRole, item.id)).map(item => <button key={item.id} className={`nav-item ${page === item.id ? 'active' : ''}`} onClick={() => { setPage(item.id); setSearch(''); setMobileMenu(false) }}>
               <item.icon size={18} strokeWidth={1.8} /><span>{item.id}</span>
               {item.id === 'Approvals' && approvals.length > 0 && <span className="nav-count">{approvals.length}</span>}
             </button>)}
@@ -2041,56 +2071,18 @@ function App() {
           <button className="icon-button menu-trigger" aria-label="Open menu" onClick={() => setMobileMenu(true)}><Menu size={21} /></button>
           <div className="breadcrumb">Irepo Estate <span>/</span> <strong>{page}</strong></div>
           <div className="topbar-right">
-            <div className="sync-indicator"><span className="status-dot" /> Mixed data</div>
-            {currentRole !== 'security_officer' && <button className="icon-button notification-button" aria-label="Notifications" onClick={() => { setPage('Approvals'); setMobileMenu(false) }}><Bell size={19} />{approvals.length > 0 && <i />}</button>}
+            <div className="sync-indicator"><span className="status-dot" /> Live data</div>
+            {isAdmin && <button className="icon-button notification-button" aria-label="Notifications" onClick={() => { setPage('Approvals'); setMobileMenu(false) }}><Bell size={19} />{approvals.length > 0 && <i />}</button>}
             <div className="top-avatar">{currentInitials}</div>
           </div>
         </header>
 
-        {currentRole !== 'security_officer' && <div style={{ margin: '12px 24px', padding: '12px 16px', borderRadius: '8px', background: (cloudPropertyError || cloudResidentError || cloudHouseholdError) ? '#fff1f0' : '#eef6ff', color: '#243b53', fontSize: '14px' }}>
-          <div>
-            <strong>Supabase properties: </strong>
-            {!supabase
-              ? 'Not configured'
-              : cloudPropertyError
-                ? `Unable to load: ${cloudPropertyError}`
-                : !cloudPropertiesLoaded
-                  ? 'Checking cloud database…'
-                  : cloudPropertyCount === 0
-                    ? 'No cloud property records found.'
-                    : `${cloudPropertyCount} cloud property record(s) loaded.`}
+        {(cloudPropertyError || cloudResidentError || cloudHouseholdError || cloudVehicleError || cloudBuildingError) && currentRole !== 'security_officer' && (
+          <div className="load-error-banner" role="alert">
+            <AlertCircle size={16} />
+            <span>Some records could not be loaded: {[cloudPropertyError, cloudResidentError, cloudHouseholdError, cloudVehicleError, cloudBuildingError].filter(Boolean).join(' · ')}</span>
           </div>
-          <div style={{ marginTop: '6px' }}>
-            <strong>Supabase residents: </strong>
-            {!supabase
-              ? 'Not configured'
-              : cloudResidentError
-                ? `Unable to load: ${cloudResidentError}`
-                : !cloudResidentsLoaded
-                  ? 'Checking cloud database…'
-                  : `${residents.length} cloud resident record(s) loaded.`}
-          </div>
-          <div style={{ marginTop: '6px' }}>
-            <strong>Supabase households: </strong>
-            {!supabase
-              ? 'Not configured'
-              : cloudHouseholdError
-                ? `Unable to load: ${cloudHouseholdError}`
-                : !cloudHouseholdsLoaded
-                  ? 'Checking cloud database…'
-                  : `${households.length} cloud household record(s) loaded.`}
-          </div>
-          <div style={{ marginTop: '6px' }}>
-            <strong>Supabase vehicles: </strong>
-            {!supabase
-              ? 'Not configured'
-              : cloudVehicleError
-                ? `Unable to load: ${cloudVehicleError}`
-                : !cloudVehiclesLoaded
-                  ? 'Checking cloud database…'
-                  : `${vehicles.length} cloud vehicle record(s) loaded.`}
-          </div>
-        </div>}
+        )}
 
         <div className="content">
           <div className="page-heading">
@@ -2110,7 +2102,16 @@ function App() {
             <div className="select-wrap"><Filter size={15} /><select value={zone} onChange={e => setZone(e.target.value)}>{zones.map(z => <option key={z}>{z}</option>)}</select><ChevronDown size={14} /></div>
           </div>}
 
-          {page === 'Dashboard' && (currentRole === 'security_officer' ? (
+          {page === 'Dashboard' && currentRole === 'pending' && (
+            <section className="panel data-panel">
+              <div className="role-notice">
+                <AlertCircle size={20} />
+                <span><strong>Your account is waiting for setup</strong><br />An estate administrator needs to assign your role and zone before you can use the system.</span>
+              </div>
+            </section>
+          )}
+
+          {page === 'Dashboard' && currentRole !== 'pending' && (currentRole === 'security_officer' ? (
             <Suspense fallback={pageLoading}><GateCheck officerName={currentFullName} /></Suspense>
           ) : <>
             <div className="stats-grid">{counts.map(card => <div className="stat-card" key={card.label}>
@@ -2123,7 +2124,7 @@ function App() {
               </section>
               <section className="panel approval-panel"><div className="panel-heading"><div><h2>Pending approvals</h2><p>Items requiring administrator review</p></div><span className="count-pill">{approvals.length} pending</span></div>
                 {approvals.length ? <div className="approval-list">{approvals.slice(0, 4).map(item => <div className="approval-row" key={item.id}><div className="approval-icon"><ClipboardCheck size={18} /></div><div className="approval-info"><strong>{item.title}</strong><span>{item.subtitle}</span><small><Clock size={12} /> {item.stage}</small></div></div>)}</div> : <div className="empty-state"><CheckCircle2 size={28} /><p>No pending approvals</p></div>}
-                <button className="button button-secondary full-button" onClick={() => setPage('Approvals')}>Review approval queue <ArrowUpRight size={15} /></button>
+                {isAdmin && <button className="button button-secondary full-button" onClick={() => setPage('Approvals')}>Review approval queue <ArrowUpRight size={15} /></button>}
               </section>
             </div>
             <section className="panel recent-panel"><div className="panel-heading"><div><h2>Recently registered properties</h2><p>Latest property census records</p></div><button className="text-button" onClick={() => setPage('Properties')}>View all <ArrowUpRight size={15} /></button></div><PropertyTable items={[...properties].slice(-4).reverse()} onDelete={removeProperty} compact /></section>
@@ -2369,6 +2370,8 @@ function App() {
               <Empty />
             )}
           </section>}
+
+          {page === 'Approvals' && isAdmin && <Suspense fallback={pageLoading}><CensusReviewQueue items={censusReviewItems} currentRole={currentRole} currentZoneId={currentZoneId} onReviewed={handleCensusReviewed} notify={notify} /></Suspense>}
 
           {page === 'Approvals' && <section className="panel data-panel">
             <div className="panel-heading">
