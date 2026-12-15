@@ -126,6 +126,12 @@ tbody td:first-child{padding-left:21px}
 .search-box input::placeholder{color:#a0aaba}
 .select-wrap{height:39px;display:flex;align-items:center;gap:8px;padding:0 11px;background:#fff;border:1px solid #e1e6ee;border-radius:8px;color:#7e899a}
 .select-wrap select{appearance:none;border:0;outline:0;background:transparent;color:#59677b;font-size:10px;min-width:85px;cursor:pointer}
+
+.staff-filters{display:flex;flex-wrap:wrap;gap:12px;padding:14px 17px;border-bottom:1px solid #edf0f4}
+.staff-filters label{display:flex;align-items:center;gap:8px;color:#7e899a;font-size:10px}
+.staff-filters select{min-width:125px;height:35px;padding:0 9px;border:1px solid #e1e6ee;border-radius:7px;background:#fff;color:#59677b;font-size:11px}
+@media(max-width:700px){.staff-filters label{flex:1;min-width:130px}.staff-filters select{flex:1;min-width:0;width:100%}}
+
 .data-panel{overflow:hidden}
 .person-cell{display:flex;align-items:center;gap:8px;color:#334155}
 .person-cell strong{font-size:10px}

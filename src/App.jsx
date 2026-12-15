@@ -36,7 +36,7 @@ const initialStaff = [
 
 const navGroups = [
   { label: 'OVERVIEW', items: [{ id: 'Dashboard', icon: LayoutDashboard }, { id: 'Properties', icon: House }, { id: 'Buildings', icon: Building2 }, { id: 'Residents', icon: Users }, { id: 'Households', icon: Users }, { id: 'Vehicles', icon: Car }] },
-  { label: 'MANAGEMENT', items: [{ id: 'Staff & Security', icon: ShieldCheck }, { id: 'Approvals', icon: ClipboardCheck }, { id: 'Access Logs', icon: Activity }] },
+  { label: 'MANAGEMENT', items: [{ id: 'Street Management', icon: Building2 }, { id: 'Census Campaigns', icon: ClipboardCheck }, { id: 'Staff & Security', icon: ShieldCheck }, { id: 'Approvals', icon: ClipboardCheck }, { id: 'Access Logs', icon: Activity }] },
 ]
 
 function readSaved(key, fallback) {
@@ -49,7 +49,21 @@ function readSaved(key, fallback) {
 }
 
 function App() {
-  const [page, setPage] = useState('Dashboard')
+  useEffect(() => {
+    console.log('IREPO App mounted')
+
+    return () => {
+      console.log('IREPO App unmounted')
+    }
+  }, [])
+
+  const [page, setPage] = useState(() => {
+    try {
+      return sessionStorage.getItem('irepo-current-page') || 'Dashboard'
+    } catch {
+      return 'Dashboard'
+    }
+  })
   const [mobileMenu, setMobileMenu] = useState(false)
   const [zone, setZone] = useState('All Zones')
   const [search, setSearch] = useState('')
@@ -68,12 +82,21 @@ function App() {
   const [buildingApprovalError, setBuildingApprovalError] = useState('')
 
   const [staff, setStaff] = useState([])
+  const [staffRoleFilter, setStaffRoleFilter] = useState('All Roles')
+  const [staffZoneFilter, setStaffZoneFilter] = useState('All Zones')
   const [currentRole, setCurrentRole] = useState('')
+  const [currentFullName, setCurrentFullName] = useState('')
   const [currentZoneId, setCurrentZoneId] = useState(null)
   const [availableZones, setAvailableZones] = useState([])
   const [availableStreets, setAvailableStreets] = useState([])
+  const [censusSettings, setCensusSettings] = useState([])
+  const [selectedStreetByZone, setSelectedStreetByZone] = useState({})
+  const [censusSettingsLoading, setCensusSettingsLoading] = useState(false)
+  const [censusSettingsError, setCensusSettingsError] = useState('')
+  const [streetActionLoading, setStreetActionLoading] = useState(false)
   const [modal, setModal] = useState('')
   const [notice, setNotice] = useState('')
+  const [securityCredentials, setSecurityCredentials] = useState(null)
   const [form, setForm] = useState({})
   const [cloudPropertiesLoaded, setCloudPropertiesLoaded] = useState(false)
   const [cloudPropertyError, setCloudPropertyError] = useState('')
@@ -82,6 +105,58 @@ function App() {
   const [cloudResidentError, setCloudResidentError] = useState('')
   const [cloudVehiclesLoaded, setCloudVehiclesLoaded] = useState(false)
   const [cloudVehicleError, setCloudVehicleError] = useState('')
+
+  useEffect(() => {
+    if (currentRole === 'security_officer' && page !== 'Dashboard') {
+      setPage('Dashboard')
+      setSearch('')
+      return
+    }
+
+    if (!currentRole) return
+
+    try {
+      sessionStorage.setItem('irepo-current-page', page)
+    } catch {
+      // Page restoration is optional if browser storage is unavailable.
+    }
+  }, [currentRole, page])
+
+
+  useEffect(() => {
+    if (!supabase) {
+      setCensusSettings([])
+      return
+    }
+
+    let cancelled = false
+
+    async function loadCensusSettings() {
+      setCensusSettingsLoading(true)
+      setCensusSettingsError('')
+
+      const { data, error } = await supabase
+        .from('zone_census_settings')
+        .select('zone_id, active_street_id, street_status, updated_at')
+
+      if (cancelled) return
+
+      if (error) {
+        console.error('Could not load census settings:', error.message)
+        setCensusSettingsError(error.message)
+        setCensusSettings([])
+      } else {
+        setCensusSettings(data || [])
+      }
+
+      setCensusSettingsLoading(false)
+    }
+
+    loadCensusSettings()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     if (!supabase) return
@@ -99,13 +174,14 @@ function App() {
 
       if (authError || !authData.user) {
         setCurrentRole('')
+        setCurrentFullName('')
         setCurrentZoneId(null)
         return
       }
 
       const { data: profile, error: profileError } = await supabase
         .from('profiles')
-        .select('role, active, zone_id')
+        .select('full_name, role, active, zone_id')
         .eq('id', authData.user.id)
         .single()
 
@@ -117,11 +193,13 @@ function App() {
           profileError?.message || 'Profile inactive or missing'
         )
         setCurrentRole('')
+        setCurrentFullName('')
         setCurrentZoneId(null)
         return
       }
 
       setCurrentRole(profile.role || '')
+      setCurrentFullName(profile.full_name || '')
       setCurrentZoneId(profile.zone_id || null)
     }
 
@@ -242,13 +320,15 @@ function App() {
 
       let staffQuery = supabase
         .from('profiles')
-        .select('id, full_name, phone, role, active, zone_id, created_at')
+        .select('id, full_name, phone, role, active, zone_id, created_by_zone_id, username, security_rank, created_at')
         .in('role', ['zone_admin', 'census_officer', 'security_officer'])
         .eq('active', true)
         .order('created_at', { ascending: false })
 
       if (caller.role === 'zone_admin') {
-        staffQuery = staffQuery.eq('zone_id', caller.zone_id)
+        staffQuery = staffQuery.or(
+          `zone_id.eq.${caller.zone_id},and(role.eq.security_officer,created_by_zone_id.eq.${caller.zone_id})`
+        )
       }
 
       const { data: profiles, error: staffError } = await staffQuery
@@ -271,6 +351,17 @@ function App() {
         return
       }
 
+      const { data: directoryRows, error: directoryError } = await supabase
+        .from('staff_directory')
+        .select('id, full_name, phone, role, active, zone_id, created_at')
+        .order('created_at', { ascending: false })
+
+      if (cancelled) return
+      if (directoryError) {
+        // Existing account staff remain visible if the migration has not been applied yet.
+        console.warn('Staff directory records are not available yet:', directoryError.message)
+      }
+
       const zoneNames = new Map((zoneRows || []).map(item => [item.id, item.name]))
       const roleLabels = {
         zone_admin: 'Zone Admin',
@@ -278,14 +369,36 @@ function App() {
         security_officer: 'Security Officer'
       }
 
-      setStaff((profiles || []).map(profile => ({
+      const accountStaff = (profiles || []).map(profile => ({
         id: profile.id,
         name: profile.full_name,
-        role: roleLabels[profile.role] || profile.role,
-        zone: zoneNames.get(profile.zone_id) || 'Unassigned',
+        username: profile.username || '',
+        role: profile.role === 'security_officer' && profile.security_rank === 'chief'
+          ? 'Chief Security Officer'
+          : roleLabels[profile.role] || profile.role,
+        zone: profile.role === 'security_officer'
+          ? 'Estate-wide'
+          : (zoneNames.get(profile.zone_id) || 'Unassigned'),
         phone: profile.phone || '',
-        status: profile.active ? 'Active' : 'Inactive'
-      })))
+        status: profile.active ? 'Active' : 'Inactive',
+        createdAt: profile.created_at
+      }))
+
+      const recordOnlyStaff = (directoryRows || []).map(record => ({
+        id: record.id,
+        name: record.full_name,
+        role: `${roleLabels[record.role] || record.role} · Record only`,
+        zone: zoneNames.get(record.zone_id) || 'Unassigned',
+        phone: record.phone || '',
+        status: record.active ? 'Active' : 'Inactive',
+        createdAt: record.created_at
+      }))
+
+      setStaff(
+        [...accountStaff, ...recordOnlyStaff]
+          .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+          .map(({ createdAt, ...record }) => record)
+      )
     }
 
     loadCloudStaff()
@@ -299,6 +412,13 @@ function App() {
     let cancelled = false
 
     async function loadCloudHouseholds() {
+      if (!['central_admin', 'zone_admin', 'census_officer'].includes(currentRole)) {
+        setHouseholds([])
+        setCloudHouseholdError('')
+        setCloudHouseholdsLoaded(true)
+        return
+      }
+
       if (!supabase) {
         setCloudHouseholdError('Supabase configuration is missing.')
         setCloudHouseholdsLoaded(true)
@@ -387,7 +507,7 @@ function App() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [currentRole])
 
 
   const approvals = useMemo(() => properties
@@ -412,6 +532,14 @@ function App() {
     let cancelled = false
 
     async function loadCloudProperties() {
+      if (!['central_admin', 'zone_admin', 'census_officer'].includes(currentRole)) {
+        setProperties([])
+        setCloudPropertyCount(null)
+        setCloudPropertyError('')
+        setCloudPropertiesLoaded(true)
+        return
+      }
+
       if (!supabase) {
         setCloudPropertyError('Supabase configuration is missing.')
         return
@@ -475,13 +603,20 @@ function App() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [currentRole])
 
 
   useEffect(() => {
     let cancelled = false
 
     async function loadCloudResidents() {
+      if (!['central_admin', 'zone_admin', 'census_officer'].includes(currentRole)) {
+        setResidents([])
+        setCloudResidentError('')
+        setCloudResidentsLoaded(true)
+        return
+      }
+
       if (!supabase) {
         setCloudResidentError('Supabase configuration is missing.')
         return
@@ -575,12 +710,19 @@ function App() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [currentRole])
 
   useEffect(() => {
     let cancelled = false
 
     async function loadCloudVehicles() {
+      if (!['central_admin', 'zone_admin', 'census_officer'].includes(currentRole)) {
+        setVehicles([])
+        setCloudVehicleError('')
+        setCloudVehiclesLoaded(true)
+        return
+      }
+
       if (!supabase) {
         console.error('Supabase is not configured; vehicles cannot be loaded.')
         setCloudVehicleError('Supabase is not configured.')
@@ -687,12 +829,19 @@ function App() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [currentRole])
 
   useEffect(() => {
     let cancelled = false
 
     async function loadCloudBuildings() {
+      if (!['central_admin', 'zone_admin', 'census_officer'].includes(currentRole)) {
+        setBuildings([])
+        setCloudBuildingError('')
+        setCloudBuildingsLoaded(true)
+        return
+      }
+
       if (!supabase) {
         setCloudBuildingError('Supabase configuration is missing.')
         setCloudBuildingsLoaded(true)
@@ -775,7 +924,7 @@ function App() {
     return () => {
       cancelled = true
     }
-  }, [cloudBuildingsRefresh])
+  }, [currentRole, cloudBuildingsRefresh])
 
 
   useEffect(() => {
@@ -906,6 +1055,37 @@ function App() {
     `${item.plate} ${item.owner} ${item.property}`.toLowerCase().includes(search.toLowerCase())
   ), [vehicles, zone, search])
 
+  const filteredStaff = useMemo(() => {
+    const query = search.trim().toLowerCase()
+
+    return staff.filter(member => {
+      const matchesSearch = [
+        member.name,
+        member.role,
+        member.zone,
+        member.phone,
+        member.username,
+        member.status
+      ].some(value =>
+        String(value ?? '').toLowerCase().includes(query)
+      )
+
+      const normalizedRole = String(member.role ?? '')
+        .split(' · ')[0]
+        .trim()
+
+      const matchesRole =
+        staffRoleFilter === 'All Roles' ||
+        normalizedRole === staffRoleFilter
+
+      const matchesZone =
+        staffZoneFilter === 'All Zones' ||
+        member.zone === staffZoneFilter
+
+      return matchesSearch && matchesRole && matchesZone
+    })
+  }, [staff, search, staffRoleFilter, staffZoneFilter])
+
   function notify(message) {
     setNotice(message)
     window.setTimeout(() => setNotice(''), 3500)
@@ -990,6 +1170,60 @@ function App() {
     notify('Building submitted for zone approval.')
   }
 
+  async function refreshCensusSettings() {
+    if (!supabase) return
+    const { data, error } = await supabase
+      .from('zone_census_settings')
+      .select('zone_id, active_street_id, street_status, updated_at')
+
+    if (error) {
+      setCensusSettingsError(error.message)
+      return
+    }
+
+    setCensusSettings(data || [])
+    setCensusSettingsError('')
+  }
+
+  async function handleStreetAction(action, zoneRow) {
+    if (!supabase) return notify('Supabase is not configured.')
+    if (!['central_admin', 'zone_admin'].includes(currentRole)) {
+      return notify('Only an authorised administrator can manage census streets.')
+    }
+    if (currentRole === 'zone_admin' && currentZoneId !== zoneRow.id) {
+      return notify('You can manage streets only in your assigned zone.')
+    }
+
+    const selectedStreetId = selectedStreetByZone[zoneRow.id]
+    if (action === 'select' && !selectedStreetId) {
+      return notify('Select a street first.')
+    }
+
+    setStreetActionLoading(true)
+    const { error } = action === 'select'
+      ? await supabase.rpc('select_active_census_street', {
+          p_zone_id: zoneRow.id,
+          p_street_id: selectedStreetId,
+          p_note: null,
+        })
+      : await supabase.rpc('complete_active_census_street', {
+          p_zone_id: zoneRow.id,
+          p_note: null,
+        })
+
+    if (error) {
+      setStreetActionLoading(false)
+      console.error('Street census action failed:', error.message)
+      return notify(`Street action failed: ${error.message}`)
+    }
+
+    await refreshCensusSettings()
+    setStreetActionLoading(false)
+    notify(action === 'select'
+      ? 'Active census street updated.'
+      : 'Street census marked as completed.')
+  }
+
   function openForm(type) {
     const assignedZone = availableZones.find(item => item.id === currentZoneId)
     const isZoneScopedOfficer = ['zone_admin', 'census_officer'].includes(currentRole)
@@ -1002,12 +1236,19 @@ function App() {
     const defaultZone = isZoneScopedOfficer
       ? assignedZone.name
       : (zone === 'All Zones' ? availableZones[0]?.name : zone)
+    const formZoneName = isZoneScopedOfficer
+      ? defaultZone
+      : (zone === 'All Zones' ? (defaultZone || 'Zone A') : zone)
+    const formZoneRow = availableZones.find(item => item.name === formZoneName)
+    const activeSetting = censusSettings.find(item => item.zone_id === formZoneRow?.id)
 
     setForm({
-      zone: isZoneScopedOfficer
-        ? defaultZone
-        : (zone === 'All Zones' ? (defaultZone || 'Zone A') : zone),
-      status: 'Draft'
+      zone: formZoneName,
+      status: 'Draft',
+      staffType: type === 'Staff member' ? 'record_only' : undefined,
+      streetId: activeSetting?.street_status === 'in_progress'
+        ? activeSetting.active_street_id
+        : ''
     })
     setModal(type)
   }
@@ -1027,11 +1268,17 @@ function App() {
         return notify('Could not find the selected zone. Please try again.')
       }
 
+      const activeSetting = censusSettings.find(item => item.zone_id === zoneRow.id)
+      if (!activeSetting || activeSetting.street_status !== 'in_progress' || !activeSetting.active_street_id) {
+        return notify('Your zone has no active street in progress. Contact your zone administrator.')
+      }
+
       const streetRow = availableStreets.find(
-        item => item.id === form.streetId && item.zone_id === zoneRow.id
+        item => item.id === activeSetting.active_street_id && item.zone_id === zoneRow.id
       )
       if (!streetRow) {
-        return notify('Select a valid street belonging to the selected zone.')
+        await refreshCensusSettings()
+        return notify('The active street could not be verified. Refresh and try again.')
       }
 
       const { data: userData, error: userError } = await supabase.auth.getUser()
@@ -1288,8 +1535,9 @@ function App() {
           property_id: propertyRow.id,
           full_name: form.name.trim(),
           phone: form.phone?.trim() || null,
-          occupation: form.occupationSkills?.trim() || null,
-          skills_services: null,
+          occupation: form.occupation?.trim() || null,
+          employment_status: form.employmentStatus || null,
+          skills_services: form.skillsServices?.trim() || null,
           job_opportunities_opt_in: form.jobOpportunitiesOptIn === true,
           resident_type: residentTypes[personType] || 'other',
           is_household_head: personType === 'Household head',
@@ -1456,7 +1704,6 @@ function App() {
       }
 
       if (!form.name?.trim()) return notify('Enter the staff member’s name.')
-      if (!form.email?.trim()) return notify('Enter the staff member’s email address.')
 
       const roleValues = {
         'Zone Admin': 'zone_admin',
@@ -1468,6 +1715,119 @@ function App() {
       if (!selectedRole) return notify('Choose a valid staff role.')
       if (currentRole === 'zone_admin' && selectedRole === 'zone_admin') {
         return notify('Only a Central Admin can create Zone Admin accounts.')
+      }
+
+      if (form.staffType === 'security_account') {
+        if (selectedRole !== 'security_officer') {
+          return notify('Choose Security Officer to create a username-based security account.')
+        }
+
+        const rank = form.securityRank || 'officer'
+
+        if (rank === 'chief' && currentRole !== 'central_admin') {
+          return notify('Only the Central Admin can create the Chief Security Officer account.')
+        }
+
+        const { data: result, error } = await supabase.functions.invoke(
+          'create-security-account',
+          {
+            body: {
+              full_name: form.name.trim(),
+              phone: form.phone?.trim() || '',
+              security_rank: rank
+            }
+          }
+        )
+
+        if (error) {
+          let message = error.message || 'Security account creation failed.'
+          try {
+            const responseBody = await error.context?.json()
+            if (responseBody?.error) message = responseBody.error
+          } catch {
+            // Keep the original function error if no JSON response is available.
+          }
+          return notify(`Security account was not created: ${message}`)
+        }
+
+        if (!result?.staff || !result?.temporary_password) {
+          return notify(result?.error || 'No security account credentials were returned.')
+        }
+
+        const securityStaff = result.staff
+        setStaff(old => [{
+          id: securityStaff.id,
+          name: securityStaff.full_name,
+          username: securityStaff.username,
+          role: securityStaff.security_rank === 'chief'
+            ? 'Chief Security Officer'
+            : 'Security Officer',
+          zone: 'Estate-wide',
+          phone: securityStaff.phone || '',
+          status: securityStaff.active ? 'Active' : 'Inactive'
+        }, ...old.filter(item => item.id !== securityStaff.id)])
+
+        setSecurityCredentials({
+          username: securityStaff.username,
+          temporaryPassword: result.temporary_password,
+          fullName: securityStaff.full_name
+        })
+        setModal('')
+        setForm({})
+        notify('Security account created. Securely share the temporary password with the officer.')
+        return
+      }
+
+      if (form.staffType !== 'account') {
+        const zoneRow = availableZones.find(item => item.name === selectedZone)
+        if (!zoneRow) return notify('Choose a valid estate zone.')
+
+        const { data: authData, error: authError } = await supabase.auth.getUser()
+        if (authError || !authData.user) {
+          return notify('Your login could not be verified. Please sign in again.')
+        }
+
+        const { data: record, error: recordError } = await supabase
+          .from('staff_directory')
+          .insert({
+            full_name: form.name.trim(),
+            phone: form.phone?.trim() || null,
+            role: selectedRole,
+            zone_id: zoneRow.id,
+            created_by: authData.user.id
+          })
+          .select('id, full_name, phone, role, active, zone_id')
+          .single()
+
+        if (recordError || !record) {
+          return notify(
+            `Staff record was not saved: ${recordError?.message || 'No record returned'}`
+          )
+        }
+
+        const roleLabels = {
+          zone_admin: 'Zone Admin',
+          census_officer: 'Census Officer',
+          security_officer: 'Security Officer'
+        }
+
+        setStaff(old => [{
+          id: record.id,
+          name: record.full_name,
+          role: `${roleLabels[record.role] || record.role} · Record only`,
+          zone: zoneRow.name,
+          phone: record.phone || '',
+          status: record.active ? 'Active' : 'Inactive'
+        }, ...old.filter(item => item.id !== record.id)])
+
+        setModal('')
+        setForm({})
+        notify('Staff directory record saved. No login account was created.')
+        return
+      }
+
+      if (!form.email?.trim()) {
+        return notify('Enter an email address for the staff account invitation.')
       }
 
       const { data: result, error } = await supabase.functions.invoke(
@@ -1655,6 +2015,22 @@ function App() {
     return { name, total, approved, percent: total ? Math.round(approved / total * 100) : 0 }
   })
 
+  const currentInitials = (currentFullName || 'EA')
+    .trim().split(/\s+/).slice(0, 2)
+    .map(part => part[0]).join('').toUpperCase()
+  const currentZoneName = availableZones.find(
+    zone => zone.id === currentZoneId
+  )?.name
+
+  const currentRoleLabel = currentRole === 'zone_admin'
+    ? `Zone Admin${currentZoneName ? ` · ${currentZoneName}` : ''}`
+    : currentRole
+      ? currentRole.replaceAll('_', ' ').replace(/\b\w/g, char => char.toUpperCase())
+      : 'Profile not verified'
+
+  const canManageStreets =
+    currentRole === 'central_admin' || currentRole === 'zone_admin'
+
   const pageTitle = page === 'Staff & Security' ? 'Staff & Security' : page
   const pageDescription = {
     Dashboard: 'A complete picture of your estate census and security records.',
@@ -1663,9 +2039,15 @@ function App() {
     Households: 'View household occupancy and property assignments.',
     Vehicles: 'Maintain vehicle registrations for estate access.',
     'Staff & Security': 'Manage census officers, zone administrators and gate security.',
+    'Street Management': 'Select the active street for each zone, monitor census progress, and complete streets before moving to the next.',
+    'Census Campaigns': 'Create and manage census campaigns, officer assignments, and campaign history.',
     Approvals: 'Review census submissions through the estate approval process.',
     'Access Logs': 'Monitor recorded security and gate activity.'
   }[page] || ''
+
+  const buildingFormZone = availableZones.find(item => item.name === form.zone)
+  const buildingFormSetting = censusSettings.find(item => item.zone_id === buildingFormZone?.id)
+  const buildingFormStreet = availableStreets.find(item => item.id === buildingFormSetting?.active_street_id)
 
   return (
     <div className="app-shell">
@@ -1680,16 +2062,16 @@ function App() {
         <div className="nav-scroll">
           {navGroups.map(group => <div className="nav-group" key={group.label}>
             <p className="nav-label">{group.label}</p>
-            {group.items.map(item => <button key={item.id} className={`nav-item ${page === item.id ? 'active' : ''}`} onClick={() => { setPage(item.id); setSearch(''); setMobileMenu(false) }}>
+            {group.items.filter(item => currentRole === 'security_officer' ? item.id === 'Dashboard' : item.id !== 'Census Campaigns' || currentRole === 'central_admin').map(item => <button key={item.id} className={`nav-item ${page === item.id ? 'active' : ''}`} onClick={() => { setPage(item.id); setSearch(''); setMobileMenu(false) }}>
               <item.icon size={18} strokeWidth={1.8} /><span>{item.id}</span>
               {item.id === 'Approvals' && approvals.length > 0 && <span className="nav-count">{approvals.length}</span>}
             </button>)}
           </div>)}
         </div>
         <div className="sidebar-bottom">
-          <div className="demo-banner"><span className="status-dot" /><div><strong>Local demo mode</strong><span>Data stored in this browser</span></div></div>
-          <button className="nav-item" onClick={() => notify('Authentication will be connected in the next stage.')}><Settings size={18} /><span>Settings</span></button>
-          <div className="profile"><div className="avatar">EA</div><div><strong>Estate Admin</strong><span>Demo administrator</span></div><button type="button" className="profile-logout" aria-label="Sign out" title="Sign out" onClick={handleSignOut}><LogOut size={16} /></button></div>
+          <div className="demo-banner"><span className="status-dot" /><div><strong>Mixed data mode</strong><span>Some records may still be stored in this browser</span></div></div>
+          {currentRole !== 'security_officer' && <button className="nav-item" onClick={() => notify('Authentication will be connected in the next stage.')}><Settings size={18} /><span>Settings</span></button>}
+          <div className="profile"><div className="avatar">{currentInitials}</div><div><strong>{currentFullName || "Signed-in user"}</strong><span>{currentRoleLabel}</span></div><button type="button" className="profile-logout" aria-label="Sign out" title="Sign out" onClick={handleSignOut}><LogOut size={16} /></button></div>
         </div>
       </aside>
 
@@ -1698,13 +2080,13 @@ function App() {
           <button className="icon-button menu-trigger" aria-label="Open menu" onClick={() => setMobileMenu(true)}><Menu size={21} /></button>
           <div className="breadcrumb">Irepo Estate <span>/</span> <strong>{page}</strong></div>
           <div className="topbar-right">
-            <div className="sync-indicator"><span className="status-dot" /> Local demo</div>
-            <button className="icon-button notification-button" aria-label="Notifications" onClick={() => { setPage('Approvals'); setMobileMenu(false) }}><Bell size={19} />{approvals.length > 0 && <i />}</button>
-            <div className="top-avatar">EA</div>
+            <div className="sync-indicator"><span className="status-dot" /> Mixed data</div>
+            {currentRole !== 'security_officer' && <button className="icon-button notification-button" aria-label="Notifications" onClick={() => { setPage('Approvals'); setMobileMenu(false) }}><Bell size={19} />{approvals.length > 0 && <i />}</button>}
+            <div className="top-avatar">{currentInitials}</div>
           </div>
         </header>
 
-        <div style={{ margin: '12px 24px', padding: '12px 16px', borderRadius: '8px', background: (cloudPropertyError || cloudResidentError || cloudHouseholdError) ? '#fff1f0' : '#eef6ff', color: '#243b53', fontSize: '14px' }}>
+        {currentRole !== 'security_officer' && <div style={{ margin: '12px 24px', padding: '12px 16px', borderRadius: '8px', background: (cloudPropertyError || cloudResidentError || cloudHouseholdError) ? '#fff1f0' : '#eef6ff', color: '#243b53', fontSize: '14px' }}>
           <div>
             <strong>Supabase properties: </strong>
             {!supabase
@@ -1747,7 +2129,7 @@ function App() {
                   ? 'Checking cloud database…'
                   : `${vehicles.length} cloud vehicle record(s) loaded.`}
           </div>
-        </div>
+        </div>}
 
         <div className="content">
           <div className="page-heading">
@@ -1762,12 +2144,35 @@ function App() {
             </div>
           </div>
 
-          {page !== 'Dashboard' && page !== 'Approvals' && page !== 'Access Logs' && <div className="toolbar">
+          {page !== 'Dashboard' && page !== 'Approvals' && page !== 'Access Logs' && page !== 'Census Campaigns' && <div className="toolbar">
             <div className="search-box"><Search size={17} /><input placeholder={`Search ${page.toLowerCase()}...`} value={search} onChange={e => setSearch(e.target.value)} /></div>
             <div className="select-wrap"><Filter size={15} /><select value={zone} onChange={e => setZone(e.target.value)}>{zones.map(z => <option key={z}>{z}</option>)}</select><ChevronDown size={14} /></div>
           </div>}
 
-          {page === 'Dashboard' && <>
+          {page === 'Dashboard' && (currentRole === 'security_officer' ? (
+            <section className="panel data-panel">
+              <div className="panel-heading">
+                <div>
+                  <h2>Security Operations</h2>
+                  <p>Welcome, {currentFullName || 'Security Officer'}.</p>
+                </div>
+                <span className="count-pill">Security role</span>
+              </div>
+              <div className="role-notice">
+                <ShieldCheck size={20} />
+                <span>
+                  <strong>Security workspace</strong>
+                  <br />
+                  Your account is assigned to estate security. Census records and administrative tools are not available in this workspace.
+                </span>
+              </div>
+              <div className="empty-state">
+                <QrCode size={28} />
+                <p>Live gate verification is not connected yet.</p>
+                <small>QR scanning, visitor check-in and live gate transaction records are still under development. Do not use this screen as proof of a live security check.</small>
+              </div>
+            </section>
+          ) : <>
             <div className="stats-grid">{counts.map(card => <div className="stat-card" key={card.label}>
               <div className="stat-top"><span>{card.label}</span><div className={`stat-icon ${card.color}`}><card.icon size={19} /></div></div>
               <div className="stat-value">{card.value.toLocaleString()}</div><div className="stat-note">{card.note}</div>
@@ -1784,7 +2189,89 @@ function App() {
             </div>
             <section className="panel recent-panel"><div className="panel-heading"><div><h2>Recently registered properties</h2><p>Latest property census records</p></div><button className="text-button" onClick={() => setPage('Properties')}>View all <ArrowUpRight size={15} /></button></div><PropertyTable items={[...properties].slice(-4).reverse()} onDelete={removeProperty} compact /></section>
             <div className="disclaimer"><AlertCircle size={16} /><span><strong>Demo environment:</strong> Records are saved locally in this browser only. Authentication, cloud database synchronisation and live gate verification have not been connected yet.</span></div>
-          </>}
+          </>)}
+
+          {page === 'Street Management' && (
+            <section className="panel data-panel">
+              <div className="panel-heading">
+                <div>
+                  <h2>Street census control</h2>
+                  <p>Each zone progresses through its streets independently.</p>
+                </div>
+                <span className="count-pill">Zones A–D</span>
+              </div>
+
+              {!supabase ? (
+                <div className="empty-state"><p>Supabase is not configured.</p></div>
+              ) : censusSettingsLoading ? (
+                <div className="empty-state"><p>Loading street census settings…</p></div>
+              ) : censusSettingsError ? (
+                <div className="empty-state">
+                  <p>Could not load street census settings.</p>
+                  <small>{censusSettingsError}</small>
+                  <button type="button" className="button button-secondary" onClick={refreshCensusSettings}>Retry</button>
+                </div>
+              ) : (
+                <div className="table-scroll">
+                  <table>
+                    <thead><tr><th>ZONE</th><th>ACTIVE STREET</th><th>STATUS</th><th>{canManageStreets ? 'ADMIN ACTIONS' : 'ACCESS'}</th></tr></thead>
+                    <tbody>
+                      {availableZones
+                        .filter(zoneRow => censusSettings.some(setting => setting.zone_id === zoneRow.id))
+                        .map(zoneRow => {
+                          const setting = censusSettings.find(item => item.zone_id === zoneRow.id)
+                          const activeStreet = availableStreets.find(item => item.id === setting?.active_street_id)
+                          const zoneStreets = availableStreets.filter(item => item.zone_id === zoneRow.id)
+                          const canManageThisZone = canManageStreets &&
+                            (currentRole === 'central_admin' || currentZoneId === zoneRow.id)
+
+                          return (
+                            <tr key={zoneRow.id}>
+                              <td><strong>{zoneRow.name}</strong></td>
+                              <td>{activeStreet ? `${activeStreet.street_code} — ${activeStreet.street_name}` : 'No street selected'}</td>
+                              <td><Status value={setting?.street_status === 'in_progress' ? 'In Progress' : setting?.street_status === 'completed' ? 'Completed' : 'Not Started'} /></td>
+                              <td>
+                                {canManageThisZone ? (
+                                  <div style={{display:'flex',flexDirection:'column',gap:'8px',minWidth:'190px'}}>
+                                    <select
+                                      value={selectedStreetByZone[zoneRow.id] ??
+                                        (setting?.street_status === 'completed' ? '' : setting?.active_street_id || '')}
+                                      onChange={event => setSelectedStreetByZone(current => ({...current,[zoneRow.id]:event.target.value}))}
+                                    >
+                                      <option value="">Select next street…</option>
+                                      {zoneStreets.map(street => (
+                                        <option key={street.id} value={street.id}>
+                                          {street.street_code} — {street.street_name}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <button type="button" className="button button-primary" disabled={streetActionLoading} onClick={() => handleStreetAction('select', zoneRow)}>
+                                      {setting?.street_status === 'in_progress' ? 'Confirm active street' : 'Start selected street'}
+                                    </button>
+                                    {setting?.street_status === 'in_progress' && (
+                                      <button type="button" className="button button-secondary" disabled={streetActionLoading}
+                                        onClick={() => window.confirm(`Mark ${activeStreet?.street_name || 'this street'} as completed? You must finish it before starting another street.`) && handleStreetAction('complete', zoneRow)}>
+                                        Complete street
+                                      </button>
+                                    )}
+                                  </div>
+                                ) : <span>Read only</span>}
+                              </td>
+                            </tr>
+                          )
+                        })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <div className="role-notice">
+                <Building2 size={17} />
+                <span>Census officers can register buildings only on their zone’s active street while its census is in progress. An administrator must complete the current street before selecting another.</span>
+              </div>
+            </section>
+          )}
+
+          {page === 'Census Campaigns' && <CensusCampaigns currentRole={currentRole} availableZones={availableZones} notify={notify} />}
 
           {page === 'Buildings' && <section className="panel data-panel">
             <div className="panel-heading">
@@ -1864,7 +2351,23 @@ function App() {
 
           {page === 'Vehicles' && <section className="panel data-panel"><div className="panel-heading"><div><h2>Vehicle register</h2><p>{filteredVehicles.length} registered vehicles</p></div></div><div className="table-scroll"><table><thead><tr><th>NUMBER PLATE</th><th>OWNER</th><th>PROPERTY</th><th>ZONE</th><th>TYPE</th><th>STATUS</th><th>QR</th></tr></thead><tbody>{filteredVehicles.map(v => <tr key={v.id}><td className="plate-cell">{v.plate}</td><td>{v.owner}</td><td className="code-cell">{v.property}</td><td>{v.zone}</td><td>{v.type}</td><td><Status value={v.status} /></td><td><button className="icon-button small-icon" onClick={() => notify('Live QR token generation is planned for the security module.')} aria-label="QR code"><QrCode size={17} /></button></td></tr>)}</tbody></table>{filteredVehicles.length === 0 && <Empty />}</div></section>}
 
-          {page === 'Staff & Security' && <section className="panel data-panel"><div className="panel-heading"><div><h2>Estate staff directory</h2><p>Zone administrators, census officers and gate security</p></div></div><div className="table-scroll"><table><thead><tr><th>STAFF MEMBER</th><th>ROLE</th><th>ZONE</th><th>PHONE</th><th>STATUS</th></tr></thead><tbody>{staff.map(s => <tr key={s.id}><td><div className="person-cell"><div className="mini-avatar"><ShieldCheck size={15} /></div><strong>{s.name}</strong></div></td><td>{s.role}</td><td>{s.zone}</td><td>{s.phone}</td><td><Status value={s.status} /></td></tr>)}</tbody></table>{staff.length === 0 && <Empty />}</div><div className="role-notice"><ShieldCheck size={17} /><span><strong>Role structure:</strong> Staff accounts are loaded from Supabase. Zone Admins can create Census Officer and Security Officer accounts only within their own zone; Central Admins can also create Zone Admin accounts.</span></div></section>}
+          {page === 'Staff & Security' && <section className="panel data-panel"><div className="panel-heading"><div><h2>Estate staff directory</h2><p>{filteredStaff.length} staff members found</p></div></div><div className="staff-filters">
+            <label>
+              <span>Role</span>
+              <select value={staffRoleFilter} onChange={e => setStaffRoleFilter(e.target.value)}>
+                <option>All Roles</option>
+                {['Zone Admin', 'Census Officer', 'Security Officer', 'Chief Security Officer', 'Central Admin'].map(role => (
+                  <option key={role}>{role}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span>Zone</span>
+              <select value={staffZoneFilter} onChange={e => setStaffZoneFilter(e.target.value)}>
+                {zones.map(item => <option key={item}>{item}</option>)}
+              </select>
+            </label>
+          </div><div className="table-scroll"><table><thead><tr><th>STAFF MEMBER</th><th>ROLE</th><th>ZONE</th><th>PHONE</th><th>STATUS</th></tr></thead><tbody>{filteredStaff.map(s => <tr key={s.id}><td><div className="person-cell"><div className="mini-avatar"><ShieldCheck size={15} /></div><strong>{s.name}</strong></div></td><td>{s.role}</td><td>{s.zone}</td><td>{s.phone}</td><td><Status value={s.status} /></td></tr>)}</tbody></table>{filteredStaff.length === 0 && <Empty />}</div><div className="role-notice"><ShieldCheck size={17} /><span><strong>Role structure:</strong> Staff accounts are loaded from Supabase. Zone Admins can create Census Officer and Security Officer accounts only within their own zone; Central Admins can also create Zone Admin accounts.</span></div></section>}
 
           {page === 'Approvals' && <section className="panel data-panel">
             <div className="panel-heading">
@@ -2017,27 +2520,83 @@ function App() {
 
       {notice && <div className="toast"><CheckCircle2 size={18} />{notice}</div>}
 
+      {securityCredentials && <div className="modal-backdrop" role="presentation">
+        <section className="modal" role="dialog" aria-modal="true" aria-labelledby="security-credentials-title">
+          <div className="modal-heading">
+            <div>
+              <span className="eyebrow">SECURITY ACCOUNT CREATED</span>
+              <h2 id="security-credentials-title">Temporary login credentials</h2>
+              <p>Give these details directly to {securityCredentials.fullName}. The temporary password will not be shown again after this dialog is closed.</p>
+            </div>
+            <button type="button" className="icon-button" onClick={() => setSecurityCredentials(null)} aria-label="Close credentials"><X size={19} /></button>
+          </div>
+          <label>Username
+            <input readOnly value={securityCredentials.username} />
+          </label>
+          <label>Temporary password
+            <input readOnly value={securityCredentials.temporaryPassword} />
+          </label>
+          <div className="modal-note"><AlertCircle size={15} /> The officer must set a new password of at least 12 characters, including uppercase, lowercase, and a number, before accessing the system.</div>
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="button button-secondary"
+              onClick={() => {
+                const credentials = `Username: ${securityCredentials.username}\nTemporary password: ${securityCredentials.temporaryPassword}`
+                const copyFallback = () => {
+                  const area = document.createElement('textarea')
+                  area.value = credentials
+                  area.setAttribute('readonly', '')
+                  area.style.position = 'fixed'
+                  area.style.opacity = '0'
+                  area.style.pointerEvents = 'none'
+                  document.body.appendChild(area)
+                  area.select()
+                  area.setSelectionRange(0, area.value.length)
+
+                  let copied = false
+                  try {
+                    copied = document.execCommand('copy')
+                  } catch {
+                    copied = false
+                  }
+
+                  area.remove()
+                  if (copied) {
+                    notify('Credentials copied. Share them securely.')
+                  } else {
+                    notify('Copy failed. Select the username and password fields and copy them separately.')
+                  }
+                }
+
+                if (navigator.clipboard?.writeText) {
+                  navigator.clipboard.writeText(credentials)
+                    .then(() => notify('Credentials copied. Share them securely.'))
+                    .catch(copyFallback)
+                } else {
+                  copyFallback()
+                }
+              }}
+            >Copy credentials</button>
+            <button type="button" className="button button-primary" onClick={() => setSecurityCredentials(null)}>Close securely</button>
+          </div>
+        </section>
+      </div>}
+
       {modal && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setModal('') }}><form className="modal" onSubmit={saveForm}>
         <div className="modal-heading"><div><span className="eyebrow">IREPO ESTATE REGISTER</span><h2>Add {modal.toLowerCase()}</h2><p>Enter the record details below.</p></div><button type="button" className="icon-button" onClick={() => setModal('')}><X size={19} /></button></div>
         {modal === 'Building' && <>
-          <label>Street *
-            <select
-              required
-              value={form.streetId || ''}
-              onChange={e => setForm({ ...form, streetId: e.target.value })}
-            >
-              <option value="">Select a street</option>
-              {availableStreets
-                .filter(item => {
-                  const selectedZoneRow = availableZones.find(zoneItem => zoneItem.name === form.zone)
-                  return selectedZoneRow && item.zone_id === selectedZoneRow.id
-                })
-                .map(item => (
-                  <option key={item.id} value={item.id}>
-                    {item.street_code} — {item.street_name}
-                  </option>
-                ))}
-            </select>
+          <label>
+            Active street
+            <input
+              readOnly
+              value={
+                buildingFormSetting?.street_status === 'in_progress' && buildingFormStreet
+                  ? `${buildingFormStreet.street_code} — ${buildingFormStreet.street_name}`
+                  : 'No active street in progress'
+              }
+            />
+            <small>The zone administrator controls which street is active.</small>
           </label>
           <label>Physical house number
             <input
@@ -2064,7 +2623,38 @@ function App() {
           <label>Full name *<input required autoFocus placeholder="Enter full name" value={form.name || ''} onChange={e => setForm({ ...form, name: e.target.value })} /></label>
           <label>Person type<select value={form.role || (modal === 'Landlord / Tenant' ? 'Landlord' : 'Resident')} onChange={e => setForm({ ...form, role: e.target.value })}>{['Resident', 'Landlord', 'Tenant', 'Shop owner', 'Other'].map(t => <option key={t}>{t}</option>)}</select></label>
           <label>Phone number<input placeholder="e.g. 0803 000 0000" value={form.phone || ''} onChange={e => setForm({ ...form, phone: e.target.value })} /></label>
-          <label>Occupation / Skills / Services<textarea placeholder="e.g. Teacher; plumbing; tailoring; catering" value={form.occupationSkills || ''} onChange={e => setForm({ ...form, occupationSkills: e.target.value })} /></label>
+          <label>
+            Occupation
+            <input
+              placeholder="e.g. Teacher, Engineer, Trader"
+              value={form.occupation || ''}
+              onChange={e => setForm({ ...form, occupation: e.target.value })}
+            />
+          </label>
+          <label>
+            Employment status
+            <select
+              value={form.employmentStatus || ''}
+              onChange={e => setForm({ ...form, employmentStatus: e.target.value })}
+            >
+              <option value="">Select employment status</option>
+              <option value="Employed">Employed</option>
+              <option value="Self-employed">Self-employed</option>
+              <option value="Unemployed">Unemployed</option>
+              <option value="Student">Student</option>
+              <option value="Retired">Retired</option>
+              <option value="Other">Other</option>
+              <option value="Prefer not to say">Prefer not to say</option>
+            </select>
+          </label>
+          <label>
+            Skills / Services
+            <textarea
+              placeholder="e.g. Plumbing, tailoring, catering"
+              value={form.skillsServices || ''}
+              onChange={e => setForm({ ...form, skillsServices: e.target.value })}
+            />
+          </label>
           <label><input type="checkbox" checked={form.jobOpportunitiesOptIn === true} onChange={e => setForm({ ...form, jobOpportunitiesOptIn: e.target.checked })} /> I would like to hear about estate job opportunities</label>
           <label>Building / property *<select required value={form.property || ''} onChange={e => setForm({ ...form, property: e.target.value })}><option value="">Select a building</option>{properties.filter(item => item.zone === form.zone).map(item => <option key={item.id} value={item.code}>{item.code} — {item.address}</option>)}</select></label>
         </>}
@@ -2100,8 +2690,36 @@ function App() {
         </>}
         {modal === 'Staff member' && <>
           <label>Full name *<input required autoFocus placeholder="Staff member name" value={form.name || ''} onChange={e => setForm({ ...form, name: e.target.value })} /></label>
-          <label>Email address *<input required type="email" autoComplete="email" placeholder="staff@example.com" value={form.email || ''} onChange={e => setForm({ ...form, email: e.target.value })} /></label>
-          <label>Staff role<select value={form.role || 'Census Officer'} onChange={e => setForm({ ...form, role: e.target.value })} disabled={!['central_admin', 'zone_admin'].includes(currentRole)}>{(currentRole === 'central_admin' ? ['Zone Admin', 'Census Officer', 'Security Officer'] : ['Census Officer', 'Security Officer']).map(t => <option key={t}>{t}</option>)}</select></label>
+          <label>Staff entry type
+            <select
+              value={form.staffType || 'record_only'}
+              onChange={e => setForm({
+                ...form,
+                staffType: e.target.value,
+                ...(e.target.value === 'security_account' ? { role: 'Security Officer' } : {})
+              })}
+            >
+              <option value="record_only">Staff record only (no login)</option>
+              <option value="account">Staff account (email invitation)</option>
+              <option value="security_account">Security account (generated username + temporary password)</option>
+            </select>
+          </label>
+          {form.staffType === 'account' && <label>Email address *
+            <input required type="email" autoComplete="email" placeholder="staff@example.com" value={form.email || ''} onChange={e => setForm({ ...form, email: e.target.value })} />
+          </label>}
+          {form.staffType === 'security_account' && <>
+            <label>Security rank *
+              <select
+                value={form.securityRank || 'officer'}
+                onChange={e => setForm({ ...form, securityRank: e.target.value })}
+              >
+                <option value="officer">Security Officer</option>
+                {currentRole === 'central_admin' && <option value="chief">Chief Security Officer</option>}
+              </select>
+            </label>
+            <small>The username (IREPOSEC001, IREPOSEC002, etc.) and temporary password are generated automatically. The account is estate-wide, with no census-zone assignment.</small>
+          </>}
+          <label>Staff role<select value={form.role || 'Census Officer'} onChange={e => setForm({ ...form, role: e.target.value })} disabled={form.staffType === 'security_account' || !['central_admin', 'zone_admin'].includes(currentRole)}>{(currentRole === 'central_admin' ? ['Zone Admin', 'Census Officer', 'Security Officer'] : ['Census Officer', 'Security Officer']).map(t => <option key={t}>{t}</option>)}</select></label>
           <label>Phone number<input placeholder="Staff contact number" value={form.phone || ''} onChange={e => setForm({ ...form, phone: e.target.value })} /></label>
         </>}
         {!(modal === 'Staff member' && currentRole === 'zone_admin') &&
@@ -2118,9 +2736,540 @@ function App() {
             ).map(name => <option key={name} value={name}>{name}</option>)}
           </select></label>
         )}
-        <div className="modal-note"><AlertCircle size={15} /> {modal === 'Staff member' ? 'Staff profiles are saved in Supabase and an invitation is sent to the email address provided.' : 'Check the save confirmation to see whether this record was saved to Supabase or only to this browser.'}</div>
+        <div className="modal-note"><AlertCircle size={15} /> {modal === 'Staff member' ? (form.staffType === 'account' ? 'A login account will be created and an invitation sent to the email address provided.' : form.staffType === 'security_account' ? 'A security login is created without an email invitation. The officer must change the temporary password at first sign-in.' : 'This saves a staff directory entry only. No email or login account is required, and it does not grant access to the system.') : 'Check the save confirmation to see whether this record was saved to Supabase or only to this browser.'}</div>
         <div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setModal('')}>Cancel</button><button type="submit" className="button button-primary"><Plus size={16} /> Save record</button></div>
       </form></div>}
+    </div>
+  )
+}
+
+
+
+function CensusCampaigns({ currentRole, availableZones, notify }) {
+  const [campaigns, setCampaigns] = useState([])
+  const [campaignZones, setCampaignZones] = useState([])
+  const [assignments, setAssignments] = useState([])
+  const [officers, setOfficers] = useState([])
+  const [history, setHistory] = useState([])
+  const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
+  const [selectedOfficer, setSelectedOfficer] = useState({})
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [refresh, setRefresh] = useState(0)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let cancelled = false
+
+    async function loadCampaignData() {
+      if (!supabase || currentRole !== 'central_admin') {
+        setLoading(false)
+        setCampaigns([])
+        setCampaignZones([])
+        setAssignments([])
+        setOfficers([])
+        setHistory([])
+        return
+      }
+
+      setLoading(true)
+      setError('')
+
+      const [
+        campaignResult,
+        zoneResult,
+        assignmentResult,
+        officerResult,
+        historyResult
+      ] = await Promise.all([
+        supabase
+          .from('census_campaigns')
+          .select('id, name, description, status, created_at, started_at, paused_at, closed_at')
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('census_campaign_zones')
+          .select('campaign_id, zone_id'),
+        supabase
+          .from('census_campaign_officers')
+          .select('campaign_id, officer_id, zone_id, assigned_at, revoked_at'),
+        supabase
+          .from('profiles')
+          .select('id, full_name, zone_id')
+          .eq('role', 'census_officer')
+          .eq('active', true)
+          .order('full_name'),
+        supabase
+          .from('census_campaign_history')
+          .select('id, campaign_id, zone_id, officer_id, action, note, created_at')
+          .order('created_at', { ascending: false })
+          .limit(20)
+      ])
+
+      if (cancelled) return
+
+      const results = [
+        campaignResult,
+        zoneResult,
+        assignmentResult,
+        officerResult,
+        historyResult
+      ]
+      const failed = results.find(result => result.error)
+
+      if (failed) {
+        console.error('Campaign data could not be loaded:', failed.error.message)
+        setError(failed.error.message)
+      } else {
+        setCampaigns(campaignResult.data || [])
+        setCampaignZones(zoneResult.data || [])
+        setAssignments(assignmentResult.data || [])
+        setOfficers(officerResult.data || [])
+        setHistory(historyResult.data || [])
+      }
+
+      setLoading(false)
+    }
+
+    loadCampaignData()
+
+    return () => {
+      cancelled = true
+    }
+  }, [currentRole, refresh])
+
+  const zoneName = id =>
+    availableZones.find(zone => zone.id === id)?.name || 'Unknown zone'
+
+  const officerName = id =>
+    officers.find(officer => officer.id === id)?.full_name || 'Census officer'
+
+  async function runCampaignAction(action, campaignId, officerId) {
+    if (!supabase || currentRole !== 'central_admin') {
+      return notify('Only an authorised Central Admin can manage census campaigns.')
+    }
+
+    setBusy(true)
+
+    let result
+
+    if (action === 'create') {
+      if (!name.trim()) {
+        setBusy(false)
+        return notify('Enter a name for the census campaign.')
+      }
+
+      result = await supabase.rpc('create_census_campaign', {
+        p_name: name.trim(),
+        p_description: description.trim() || null
+      })
+    } else if (action === 'status') {
+      result = await supabase.rpc('set_census_campaign_status', {
+        p_campaign_id: campaignId,
+        p_new_status: officerId
+      })
+    } else if (action === 'assign') {
+      if (!officerId) {
+        setBusy(false)
+        return notify('Choose a census officer first.')
+      }
+
+      result = await supabase.rpc('assign_census_officer', {
+        p_campaign_id: campaignId,
+        p_officer_id: officerId
+      })
+    } else if (action === 'revoke') {
+      result = await supabase.rpc('revoke_census_officer_assignment', {
+        p_campaign_id: campaignId,
+        p_officer_id: officerId
+      })
+    }
+
+    setBusy(false)
+
+    if (result?.error) {
+      console.error('Campaign action failed:', result.error.message)
+      return notify(`Campaign action failed: ${result.error.message}`)
+    }
+
+    if (action === 'create') {
+      setName('')
+      setDescription('')
+      notify('Campaign created successfully.')
+    } else if (action === 'assign') {
+      notify('Census officer assigned to the campaign.')
+    } else if (action === 'revoke') {
+      notify('Officer assignment revoked. The audit history is retained.')
+    } else {
+      notify('Campaign status updated.')
+    }
+
+    setRefresh(value => value + 1)
+  }
+
+  if (currentRole !== 'central_admin') {
+    return (
+      <section className="panel data-panel">
+        <div className="empty-state">
+          <ShieldCheck size={27} />
+          <p>Central Admin access required</p>
+          <span>Your current role cannot manage census campaigns.</span>
+        </div>
+      </section>
+    )
+  }
+
+  if (!supabase) {
+    return (
+      <section className="panel data-panel">
+        <div className="empty-state">
+          <AlertCircle size={27} />
+          <p>Supabase is not configured.</p>
+        </div>
+      </section>
+    )
+  }
+
+  const inputStyle = {
+    width: '100%',
+    padding: '10px 11px',
+    border: '1px solid #dce3ed',
+    borderRadius: '7px',
+    background: '#fff',
+    color: '#253246',
+    font: 'inherit',
+    fontSize: '12px'
+  }
+
+  const activeAssignment = (campaignId, officerId) =>
+    assignments.some(item =>
+      item.campaign_id === campaignId &&
+      item.officer_id === officerId &&
+      !item.revoked_at
+    )
+
+  const statusStyle = status => ({
+    display: 'inline-block',
+    padding: '5px 8px',
+    borderRadius: '6px',
+    background: status === 'active' ? '#e5f7ed' :
+      status === 'closed' ? '#edf0f4' :
+      status === 'paused' ? '#fff2df' : '#eaf2ff',
+    color: status === 'active' ? '#187346' :
+      status === 'closed' ? '#596579' :
+      status === 'paused' ? '#996018' : '#1c58b6',
+    fontSize: '10px',
+    fontWeight: 700,
+    textTransform: 'capitalize'
+  })
+
+  return (
+    <div style={{ display: 'grid', gap: '18px' }}>
+      <section className="panel data-panel">
+        <div className="panel-heading">
+          <div>
+            <h2>Create a census campaign</h2>
+            <p>Campaigns organise temporary census access across Zones A–D.</p>
+          </div>
+          <span className="count-pill">Central Admin</span>
+        </div>
+
+        <form
+          onSubmit={event => {
+            event.preventDefault()
+            runCampaignAction('create')
+          }}
+          style={{ padding: '18px', display: 'grid', gap: '12px' }}
+        >
+          <label style={{ display: 'grid', gap: '6px', fontSize: '12px', fontWeight: 600 }}>
+            Campaign name *
+            <input
+              style={inputStyle}
+              required
+              maxLength={120}
+              placeholder="e.g. 2026 Estate Census"
+              value={name}
+              onChange={event => setName(event.target.value)}
+            />
+          </label>
+          <label style={{ display: 'grid', gap: '6px', fontSize: '12px', fontWeight: 600 }}>
+            Description
+            <textarea
+              style={{ ...inputStyle, minHeight: '72px', resize: 'vertical' }}
+              maxLength={1000}
+              placeholder="Optional purpose, scope, or instructions"
+              value={description}
+              onChange={event => setDescription(event.target.value)}
+            />
+          </label>
+          <div style={{ fontSize: '11px', color: '#687588', lineHeight: 1.6 }}>
+            Campaign creation uses the database function, which registers the campaign and its four zone records. Creation does not start the campaign automatically.
+          </div>
+          <div>
+            <button className="button button-primary" type="submit" disabled={busy}>
+              <Plus size={16} /> Create campaign
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <section className="panel data-panel">
+        <div className="panel-heading">
+          <div>
+            <h2>Campaign register</h2>
+            <p>Start, pause, resume, or close census campaigns.</p>
+          </div>
+          <button
+            type="button"
+            className="button button-secondary"
+            disabled={loading || busy}
+            onClick={() => setRefresh(value => value + 1)}
+          >
+            Refresh
+          </button>
+        </div>
+
+        {loading ? (
+          <div className="empty-state"><p>Loading campaign data…</p></div>
+        ) : error ? (
+          <div className="empty-state">
+            <AlertCircle size={25} />
+            <p>Campaign data could not be loaded.</p>
+            <small>{error}</small>
+            <button className="button button-secondary" onClick={() => setRefresh(value => value + 1)}>
+              Retry
+            </button>
+          </div>
+        ) : campaigns.length === 0 ? (
+          <div className="empty-state">
+            <ClipboardCheck size={27} />
+            <p>No census campaigns yet</p>
+            <span>Create a campaign above to get started.</span>
+          </div>
+        ) : (
+          <div style={{ padding: '16px', display: 'grid', gap: '14px' }}>
+            {campaigns.map(campaign => {
+              const coveredZones = campaignZones
+                .filter(item => item.campaign_id === campaign.id)
+                .map(item => zoneName(item.zone_id))
+
+              const campaignAssignments = assignments.filter(
+                item => item.campaign_id === campaign.id
+              )
+
+              const currentStatus = String(campaign.status).toLowerCase()
+
+              return (
+                <article
+                  key={campaign.id}
+                  style={{
+                    border: '1px solid #e5eaf1',
+                    borderRadius: '10px',
+                    padding: '15px',
+                    display: 'grid',
+                    gap: '12px'
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+                    <div>
+                      <h3 style={{ margin: '0 0 5px', fontSize: '14px', color: '#253246' }}>
+                        {campaign.name}
+                      </h3>
+                      <p style={{ margin: 0, color: '#687588', fontSize: '11px', lineHeight: 1.6 }}>
+                        {campaign.description || 'No description provided.'}
+                      </p>
+                    </div>
+                    <span style={statusStyle(currentStatus)}>{currentStatus}</span>
+                  </div>
+
+                  <div style={{ fontSize: '11px', color: '#687588', lineHeight: 1.8 }}>
+                    <strong>Zones:</strong> {coveredZones.length ? coveredZones.join(', ') : 'No zone records visible'}
+                    <br />
+                    <strong>Created:</strong> {new Date(campaign.created_at).toLocaleString()}
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    {currentStatus === 'created' && (
+                      <button
+                        type="button"
+                        className="button button-primary"
+                        disabled={busy}
+                        onClick={() => runCampaignAction('status', campaign.id, 'active')}
+                      >
+                        Start campaign
+                      </button>
+                    )}
+                    {currentStatus === 'active' && (
+                      <button
+                        type="button"
+                        className="button button-secondary"
+                        disabled={busy}
+                        onClick={() => runCampaignAction('status', campaign.id, 'paused')}
+                      >
+                        Pause campaign
+                      </button>
+                    )}
+                    {currentStatus === 'paused' && (
+                      <button
+                        type="button"
+                        className="button button-primary"
+                        disabled={busy}
+                        onClick={() => runCampaignAction('status', campaign.id, 'active')}
+                      >
+                        Resume campaign
+                      </button>
+                    )}
+                    {currentStatus !== 'closed' && (
+                      <button
+                        type="button"
+                        className="button button-secondary"
+                        disabled={busy}
+                        onClick={() => {
+                          if (window.confirm('Close this campaign? Census access through this campaign will no longer be active.')) {
+                            runCampaignAction('status', campaign.id, 'closed')
+                          }
+                        }}
+                      >
+                        Close campaign
+                      </button>
+                    )}
+                  </div>
+
+                  <div style={{ borderTop: '1px solid #edf0f4', paddingTop: '12px', display: 'grid', gap: '10px' }}>
+                    <strong style={{ fontSize: '12px' }}>Census officer assignments</strong>
+
+                    <form
+                      onSubmit={event => {
+                        event.preventDefault()
+                        runCampaignAction('assign', campaign.id, selectedOfficer[campaign.id])
+                      }}
+                      style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}
+                    >
+                      <select
+                        aria-label={`Officer for ${campaign.name}`}
+                        style={{ ...inputStyle, flex: '1 1 210px', minWidth: 0 }}
+                        value={selectedOfficer[campaign.id] || ''}
+                        onChange={event => setSelectedOfficer(old => ({
+                          ...old,
+                          [campaign.id]: event.target.value
+                        }))}
+                      >
+                        <option value="">Choose an active census officer</option>
+                        {officers.map(officer => (
+                          <option
+                            key={officer.id}
+                            value={officer.id}
+                            disabled={activeAssignment(campaign.id, officer.id)}
+                          >
+                            {officer.full_name || 'Unnamed officer'} — {zoneName(officer.zone_id)}
+                            {activeAssignment(campaign.id, officer.id) ? ' (assigned)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="submit"
+                        className="button button-primary"
+                        disabled={busy || currentStatus === 'closed' || !selectedOfficer[campaign.id]}
+                      >
+                        Assign officer
+                      </button>
+                    </form>
+
+                    {campaignAssignments.length === 0 ? (
+                      <p style={{ margin: 0, color: '#8994a4', fontSize: '11px' }}>
+                        No officer assignments recorded.
+                      </p>
+                    ) : (
+                      <div style={{ display: 'grid', gap: '8px' }}>
+                        {campaignAssignments.map(assignment => (
+                          <div
+                            key={`${assignment.campaign_id}-${assignment.officer_id}`}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: '10px',
+                              flexWrap: 'wrap',
+                              background: '#f7f9fc',
+                              borderRadius: '7px',
+                              padding: '10px'
+                            }}
+                          >
+                            <div style={{ fontSize: '11px', lineHeight: 1.7 }}>
+                              <strong>{officerName(assignment.officer_id)}</strong>
+                              <br />
+                              <span style={{ color: '#687588' }}>
+                                {zoneName(assignment.zone_id)} · {assignment.revoked_at ? 'Revoked' : 'Assigned'}
+                              </span>
+                            </div>
+                            {!assignment.revoked_at && (
+                              <button
+                                type="button"
+                                className="button button-secondary"
+                                disabled={busy}
+                                onClick={() => {
+                                  if (window.confirm('Revoke this officer assignment? The assignment history will be retained.')) {
+                                    runCampaignAction('revoke', campaign.id, assignment.officer_id)
+                                  }
+                                }}
+                              >
+                                Revoke assignment
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </article>
+              )
+            })}
+          </div>
+        )}
+      </section>
+
+      <section className="panel data-panel">
+        <div className="panel-heading">
+          <div>
+            <h2>Recent campaign history</h2>
+            <p>Latest recorded campaign and assignment actions.</p>
+          </div>
+        </div>
+        {history.length === 0 ? (
+          <div className="empty-state"><p>No campaign history entries visible.</p></div>
+        ) : (
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>TIME</th>
+                  <th>ACTION</th>
+                  <th>ZONE</th>
+                  <th>OFFICER</th>
+                  <th>NOTE</th>
+                </tr>
+              </thead>
+              <tbody>
+                {history.map(entry => (
+                  <tr key={entry.id}>
+                    <td>{new Date(entry.created_at).toLocaleString()}</td>
+                    <td>{entry.action}</td>
+                    <td>{entry.zone_id ? zoneName(entry.zone_id) : 'All zones'}</td>
+                    <td>{entry.officer_id ? officerName(entry.officer_id) : '—'}</td>
+                    <td>{entry.note || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <div className="role-notice">
+          <ShieldCheck size={17} />
+          <span>
+            Campaign and assignment changes use authorised database functions. Revoked assignments and closed campaigns are retained for audit purposes; this screen does not delete officer accounts or census records.
+          </span>
+        </div>
+      </section>
     </div>
   )
 }

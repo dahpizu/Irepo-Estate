@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { checkAndRecordRateLimit, rateLimitedResponse } from "../_shared/rate-limit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -152,6 +153,13 @@ Deno.serve(async (req) => {
       );
     }
 
+    const rate = await checkAndRecordRateLimit(
+      adminClient, `create-staff-account:user:${authData.user.id}`, 5,
+    );
+    if (!rate.allowed) {
+      return rateLimitedResponse(rate.retryAfterSeconds, corsHeaders);
+    }
+
     // Send a Supabase invitation instead of accepting a password from the browser.
     const { data: invited, error: inviteError } =
       await adminClient.auth.admin.inviteUserByEmail(email, {
@@ -164,7 +172,7 @@ Deno.serve(async (req) => {
       }, 400);
     }
 
-    const { error: profileError } = await adminClient
+    const { data: updatedProfile, error: profileError } = await adminClient
       .from("profiles")
       .update({
         full_name: fullName,
@@ -173,9 +181,11 @@ Deno.serve(async (req) => {
         zone_id: zoneRow.id,
         active: true,
       })
-      .eq("id", invited.user.id);
+      .eq("id", invited.user.id)
+      .select("id")
+      .maybeSingle();
 
-    if (profileError) {
+    if (profileError || !updatedProfile) {
       // Avoid leaving an invited account without a staff profile.
       const { error: rollbackError } =
         await adminClient.auth.admin.deleteUser(invited.user.id);
@@ -184,7 +194,10 @@ Deno.serve(async (req) => {
         console.error("Staff account rollback failed:", rollbackError.message);
       }
 
-      console.error("Staff profile creation failed:", profileError.message);
+      console.error(
+        "Staff profile creation failed:",
+        profileError?.message || "No profile row was updated.",
+      );
       return json({
         error: "The staff profile could not be saved. No completed staff account was created.",
       }, 500);
