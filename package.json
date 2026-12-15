@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "demo:create": "node scripts/demo-accounts.mjs create",
+    "demo:disable": "node scripts/demo-accounts.mjs disable"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.118.0",

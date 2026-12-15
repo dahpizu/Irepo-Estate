@@ -44,6 +44,13 @@ Built with React 19 + Vite, backed by Supabase (Postgres, Auth, Edge Functions).
 
 Other scripts: `npm run build`, `npm run preview`, `npm run lint`.
 
+### Demo logins for testing
+
+`SUPABASE_SERVICE_ROLE_KEY=<key> npm run demo:create` creates one login per staff
+role (central admin, Zone A admin, Zone A census officer, security officer,
+security chief) with a shared random password, and a demo census campaign so the
+census officer can see Zone A. `npm run demo:disable` blocks them again.
+
 ## Project layout
 
 ```
