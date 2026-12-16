@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import {
   LayoutDashboard, House, Users, Car, ShieldCheck,
   ClipboardCheck, Search, Bell, Plus, Menu, X, ChevronDown,
@@ -1213,8 +1213,24 @@ function App() {
     setModal(type)
   }
 
+  // One save at a time: a double click or a slow network must not create the record twice.
+  const savingRef = useRef(false)
+  const [saving, setSaving] = useState(false)
+
   async function saveForm(event) {
     event.preventDefault()
+    if (savingRef.current) return
+    savingRef.current = true
+    setSaving(true)
+    try {
+      await saveFormRecord()
+    } finally {
+      savingRef.current = false
+      setSaving(false)
+    }
+  }
+
+  async function saveFormRecord() {
     const selectedZone = form.zone || 'Zone A'
 
     if (modal === 'Building') {
@@ -2684,7 +2700,7 @@ function App() {
           </select></label>
         )}
         <div className="modal-note"><AlertCircle size={15} /> {modal === 'Staff member' ? (form.staffType === 'account' ? 'A login is created with a temporary password. They sign in with their phone number.' : form.staffType === 'security_account' ? 'A security login is created without an email invitation. The officer must change the temporary password at first sign-in.' : 'This saves a staff directory entry only. No email or login account is required, and it does not grant access to the system.') : 'Check the save confirmation to see whether this record was saved to Supabase or only to this browser.'}</div>
-        <div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setModal('')}>Cancel</button><button type="submit" className="button button-primary"><Plus size={16} /> Save record</button></div>
+        <div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setModal('')}>Cancel</button><button type="submit" className="button button-primary" disabled={saving}><Plus size={16} /> {saving ? 'Saving…' : 'Save record'}</button></div>
       </form></div>}
     </div>
   )
