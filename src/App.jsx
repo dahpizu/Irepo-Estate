@@ -3,7 +3,7 @@ import {
   LayoutDashboard, House, Users, Car, ShieldCheck,
   ClipboardCheck, Search, Bell, Plus, Menu, X, ChevronDown,
   MapPin, Building2, UserRound, Clock, Download, Filter,
-  CheckCircle2, AlertCircle, LogOut, Settings, QrCode,
+  CheckCircle2, AlertCircle, LogOut, QrCode,
   ArrowUpRight, Activity, KeyRound
 } from 'lucide-react'
 import './App.css'
@@ -92,6 +92,8 @@ function App() {
   // Fall back to the dashboard if the role cannot open the requested page.
   const page = canOpenPage(currentRole, requestedPage) ? requestedPage : 'Dashboard'
   const isAdmin = ['central_admin', 'zone_admin'].includes(currentRole)
+  const canEditCensus = ['central_admin', 'zone_admin', 'census_officer'].includes(currentRole)
+  const isSecurity = currentRole === 'security_officer'
   const canViewStaff = Boolean(supabase) && (
     currentRole === 'central_admin' ||
     (currentRole === 'zone_admin' && Boolean(currentZoneId))
@@ -1101,36 +1103,6 @@ function App() {
     notify('You have been signed out.')
   }
 
-  async function testBuildingSubmission() {
-    if (!supabase) {
-      notify('Supabase is not configured.')
-      return
-    }
-
-    if (
-      currentRole !== 'zone_admin' ||
-      currentZoneId !== '73bc4d17-4971-4187-9814-875229e2c636'
-    ) {
-      notify('Sign in as the Zone A Administrator to run this test.')
-      return
-    }
-
-    const { data, error } = await supabase.rpc(
-      'submit_building_for_review',
-      {
-        p_building_id: '3e51fd3c-0316-4962-a95b-3e926e0b67f8'
-      }
-    )
-
-    if (error) {
-      console.error('Building submission test failed:', error)
-      notify(`Submission failed: ${error.message}`)
-      return
-    }
-
-    notify(`Test building submitted. Submission ID: ${data}`)
-  }
-
   async function submitBuildingForReview(item) {
     if (!supabase) {
       return notify('Supabase is not configured.')
@@ -2022,7 +1994,7 @@ function App() {
   const canManageStreets =
     currentRole === 'central_admin' || currentRole === 'zone_admin'
 
-  const pageTitle = page === 'Staff & Security' ? 'Staff & Security' : page
+  const pageTitle = isSecurity ? 'Gate Check' : page
   const pageDescription = {
     Dashboard: 'A complete picture of your estate census and security records.',
     Properties: 'Register and manage every property across the four zones.',
@@ -2035,6 +2007,9 @@ function App() {
     Approvals: 'Review census submissions through the estate approval process.',
     'Access Logs': 'Monitor recorded security and gate activity.'
   }[page] || ''
+  const headingDescription = isSecurity
+    ? 'Check resident access codes at the estate gate.'
+    : pageDescription
 
   const buildingFormZone = availableZones.find(item => item.name === form.zone)
   const buildingFormSetting = censusSettings.find(item => item.zone_id === buildingFormZone?.id)
@@ -2060,8 +2035,7 @@ function App() {
           </div>)}
         </div>
         <div className="sidebar-bottom">
-          <div className="demo-banner"><span className="status-dot" /><div><strong>Mixed data mode</strong><span>Some records may still be stored in this browser</span></div></div>
-          {currentRole !== 'security_officer' && <button className="nav-item" onClick={() => notify('Authentication will be connected in the next stage.')}><Settings size={18} /><span>Settings</span></button>}
+          <div className="demo-banner"><span className="status-dot" /><div><strong>Connected</strong><span>Records are saved to the estate database</span></div></div>
           <div className="profile"><div className="avatar">{currentInitials}</div><div><strong>{currentFullName || "Signed-in user"}</strong><span>{currentRoleLabel}</span></div><button type="button" className="profile-logout" aria-label="Sign out" title="Sign out" onClick={handleSignOut}><LogOut size={16} /></button></div>
         </div>
       </aside>
@@ -2069,7 +2043,7 @@ function App() {
       <main className="main-area">
         <header className="topbar">
           <button className="icon-button menu-trigger" aria-label="Open menu" onClick={() => setMobileMenu(true)}><Menu size={21} /></button>
-          <div className="breadcrumb">Irepo Estate <span>/</span> <strong>{page}</strong></div>
+          <div className="breadcrumb">Irepo Estate <span>/</span> <strong>{pageTitle}</strong></div>
           <div className="topbar-right">
             <div className="sync-indicator"><span className="status-dot" /> Live data</div>
             {isAdmin && <button className="icon-button notification-button" aria-label="Notifications" onClick={() => { setPage('Approvals'); setMobileMenu(false) }}><Bell size={19} />{approvals.length > 0 && <i />}</button>}
@@ -2086,14 +2060,13 @@ function App() {
 
         <div className="content">
           <div className="page-heading">
-            <div><div className="eyebrow"><MapPin size={13} /> IREPO RESIDENTIAL ESTATE</div><h1>{pageTitle}</h1><p>{pageDescription}</p></div>
+            <div><div className="eyebrow"><MapPin size={13} /> IREPO RESIDENTIAL ESTATE</div><h1>{pageTitle}</h1><p>{headingDescription}</p></div>
             <div className="heading-actions">
               {page !== 'Dashboard' && page !== 'Approvals' && page !== 'Access Logs' && <button className="button button-secondary" onClick={exportCsv}><Download size={16} /> Export CSV</button>}
               {['Properties', 'Residents', 'Households', 'Vehicles', 'Staff & Security'].includes(page) && <button className="button button-primary" onClick={() => openForm(page === 'Properties' ? 'Property' : page === 'Residents' ? 'Resident' : page === 'Households' ? 'Household' : page === 'Vehicles' ? 'Vehicle' : 'Staff member')}><Plus size={17} /> Add {page === 'Properties' ? 'property' : page === 'Residents' ? 'person' : page === 'Households' ? 'household' : page === 'Vehicles' ? 'vehicle' : 'staff'}</button>}
-              {page === 'Dashboard' && <button className="button button-primary" onClick={() => openForm('Property')}><Plus size={17} /> Register property</button>}
+              {page === 'Dashboard' && canEditCensus && <button className="button button-primary" onClick={() => openForm('Property')}><Plus size={17} /> Register property</button>}
 
               {page === 'Buildings' && <button type="button" className="button button-primary" onClick={() => openForm('Building')}><Plus size={17} /> Register Building</button>}
-              {page === 'Buildings' && <button type="button" className="button button-secondary" onClick={testBuildingSubmission}>Test Building Submission</button>}
             </div>
           </div>
 
