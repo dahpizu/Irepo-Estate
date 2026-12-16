@@ -64,6 +64,10 @@ function formatWhen(from, until) {
     : `${day(start)} ${time(start)} – ${day(end)} ${time(end)}`
 }
 
+function groupLabel(visitor) {
+  return visitor.party_size > 1 ? ` · Group of ${visitor.party_size}` : ''
+}
+
 function shareText(visitor, home) {
   return [
     `Hello ${visitor.visitor_name}, here is your visitor code for Irepo Estate:`,
@@ -71,6 +75,7 @@ function shareText(visitor, home) {
     visitor.visitor_code,
     '',
     `Valid: ${formatWhen(visitor.valid_from, visitor.valid_until)}`,
+    visitor.party_size > 1 ? `For ${visitor.party_size} people.` : null,
     visitor.single_use ? 'Single entry.' : 'Multiple entries allowed during this time.',
     home ? `Visiting: ${home.address}` : '',
     'Show this code to security at the gate.'
@@ -280,7 +285,8 @@ function VisitorsTab({ homes, visitors, onChanged, notify }) {
               <li key={item.id}>
                 <div className="rp-list-main">
                   <strong>{item.visitor_name}</strong>
-                  <span>{formatWhen(item.valid_from, item.valid_until)} · {item.single_use ? 'Single entry' : 'Multiple entries'}</span>
+                  <span>{formatWhen(item.valid_from, item.valid_until)} · {item.single_use ? 'Single entry' : 'Multiple entries'}{groupLabel(item)}</span>
+                  {item.created_by_office && <span>Made by the estate office</span>}
                   <span className="rp-mono">{item.visitor_code}</span>
                 </div>
                 <div className="rp-list-actions">
@@ -301,7 +307,7 @@ function VisitorsTab({ homes, visitors, onChanged, notify }) {
               <li key={item.id}>
                 <div className="rp-list-main">
                   <strong>{item.visitor_name}</strong>
-                  <span>{formatWhen(item.valid_from, item.valid_until)}</span>
+                  <span>{formatWhen(item.valid_from, item.valid_until)}{groupLabel(item)}</span>
                   {item.arrived_at && <span>Arrived {new Date(item.arrived_at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</span>}
                 </div>
                 <StatusChip status={item.status} />
@@ -323,6 +329,7 @@ function VisitorForm({ homes, onCancel, onCreated }) {
   const [customFrom, setCustomFrom] = useState(() => toLocalInput(new Date()))
   const [customUntil, setCustomUntil] = useState(() => toLocalInput(endOfDay(new Date())))
   const [singleUse, setSingleUse] = useState(true)
+  const [people, setPeople] = useState(1)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -339,7 +346,8 @@ function VisitorForm({ homes, onCancel, onCreated }) {
       p_vehicle_plate: plate || null,
       p_valid_from: range[0].toISOString(),
       p_valid_until: range[1].toISOString(),
-      p_single_use: singleUse
+      p_single_use: singleUse,
+      p_party_size: people
     })
     setBusy(false)
 
@@ -352,7 +360,8 @@ function VisitorForm({ homes, onCancel, onCreated }) {
       visitor_code: row.visitor_code,
       valid_from: row.valid_from,
       valid_until: row.valid_until,
-      single_use: singleUse
+      single_use: singleUse,
+      party_size: people
     })
   }
 
@@ -385,6 +394,16 @@ function VisitorForm({ homes, onCancel, onCreated }) {
       </div>
 
       <fieldset>
+        <legend>How many people?</legend>
+        <div className="rp-stepper">
+          <button type="button" onClick={() => setPeople(n => Math.max(1, n - 1))} disabled={people <= 1} aria-label="Fewer people">−</button>
+          <strong aria-live="polite">{people}</strong>
+          <button type="button" onClick={() => setPeople(n => Math.min(30, n + 1))} disabled={people >= 30} aria-label="More people">+</button>
+          <span>{people === 1 ? 'Just the visitor' : `The visitor and ${people - 1} more, e.g. a family`}</span>
+        </div>
+      </fieldset>
+
+      <fieldset>
         <legend>When</legend>
         <div className="rp-chips">
           {[['today', 'Today'], ['tomorrow', 'Tomorrow'], ['week', 'Next 7 days'], ['custom', 'Choose…']].map(([id, label]) => (
@@ -405,7 +424,9 @@ function VisitorForm({ homes, onCancel, onCreated }) {
           <button type="button" className={singleUse ? 'active' : ''} onClick={() => setSingleUse(true)}>Single entry</button>
           <button type="button" className={!singleUse ? 'active' : ''} onClick={() => setSingleUse(false)}>Multiple entries</button>
         </div>
-        <small className="rp-muted">{singleUse ? 'The code stops working after the visitor enters once.' : 'Good for cleaners, cooks or guests staying a few days.'}</small>
+        <small className="rp-muted">{singleUse
+          ? (people > 1 ? 'One code for the whole group. They arrive together; the code stops working once they are in.' : 'The code stops working after the visitor enters once.')
+          : (people > 1 ? 'The group can come and go during this time, e.g. family staying the weekend.' : 'Good for cleaners, cooks or guests staying a few days.')}</small>
       </fieldset>
 
       {error && <p className="rp-error"><AlertCircle size={16} /> {error}</p>}
@@ -467,7 +488,7 @@ function CreatedVisitor({ visitor, home, notify, onDone }) {
       <div className="rp-pass-top">
         <span>VISITOR CODE</span>
         <strong>{visitor.visitor_name}</strong>
-        <small>{formatWhen(visitor.valid_from, visitor.valid_until)} · {visitor.single_use ? 'Single entry' : 'Multiple entries'}</small>
+        <small>{formatWhen(visitor.valid_from, visitor.valid_until)} · {visitor.single_use ? 'Single entry' : 'Multiple entries'}{groupLabel(visitor)}</small>
       </div>
       <div className="rp-qr"><QRCodeSVG value={visitor.visitor_code} size={168} level="M" marginSize={1} /></div>
       <div className="rp-code">{visitor.visitor_code}</div>

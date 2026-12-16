@@ -58,18 +58,6 @@ Deno.serve(async (req) => {
     const input = await req.json();
     const newPassword = String(input.new_password ?? "");
 
-    if (
-      newPassword.length < 12 ||
-      newPassword.length > 128 ||
-      !/[a-z]/.test(newPassword) ||
-      !/[A-Z]/.test(newPassword) ||
-      !/[0-9]/.test(newPassword)
-    ) {
-      return json({
-        error: "Use at least 12 characters, including uppercase, lowercase, and a number.",
-      }, 400);
-    }
-
     const { data: profile, error: profileError } = await adminClient
       .from("profiles")
       .select("id, role, active, must_change_password")
@@ -85,6 +73,20 @@ Deno.serve(async (req) => {
       return json({
         error: "This account is not eligible for the required password change.",
       }, 403);
+    }
+
+    // Residents: at least 8 characters with letters and numbers.
+    // Staff and security: at least 12 with upper case, lower case and a number.
+    const isResident = profile.role === "resident";
+    const strongEnough = isResident
+      ? newPassword.length >= 8 && /[A-Za-z]/.test(newPassword) && /[0-9]/.test(newPassword)
+      : newPassword.length >= 12 && /[a-z]/.test(newPassword) && /[A-Z]/.test(newPassword) && /[0-9]/.test(newPassword);
+    if (!strongEnough || newPassword.length > 128) {
+      return json({
+        error: isResident
+          ? "Use at least 8 characters with letters and numbers."
+          : "Use at least 12 characters, including uppercase, lowercase, and a number.",
+      }, 400);
     }
 
     const rate = await checkAndRecordRateLimit(

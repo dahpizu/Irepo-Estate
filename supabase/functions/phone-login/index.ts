@@ -108,10 +108,19 @@ Deno.serve(async (req) => {
     const authClient = createClient(url, anonKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
-    const { data, error } = await authClient.auth.signInWithPassword({
+    let { data, error } = await authClient.auth.signInWithPassword({
       email: userData.user.email,
       password,
     });
+
+    // Resident temporary passwords are 6 capital letters and digits. Phones
+    // often type them in lower case, so try the capitalised form too.
+    if ((error || !data.session) && /^[A-Za-z0-9]{6}$/.test(password) && password !== password.toUpperCase()) {
+      ({ data, error } = await authClient.auth.signInWithPassword({
+        email: userData.user.email,
+        password: password.toUpperCase(),
+      }));
+    }
     if (error || !data.session) return await failed(admin, phone, ip);
 
     return json({ session: data.session });

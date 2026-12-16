@@ -299,3 +299,36 @@
   .rp-two { grid-template-columns: 1fr; }
   .rp-code { font-size: 26px; letter-spacing: 3px; }
 }
+
+.rp-stepper {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.rp-stepper button {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid #d6deea;
+  background: #fff;
+  font-size: 20px;
+  font-weight: 700;
+  color: #1d5bb8;
+}
+
+.rp-stepper button:disabled {
+  opacity: 0.4;
+}
+
+.rp-stepper strong {
+  min-width: 28px;
+  text-align: center;
+  font-size: 20px;
+}
+
+.rp-stepper span {
+  font-size: 13px;
+  color: #6b778a;
+}

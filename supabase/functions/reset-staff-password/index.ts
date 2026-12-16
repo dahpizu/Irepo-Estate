@@ -4,7 +4,7 @@
 // person must choose a new password at their next sign-in.
 //   Central admins: any staff or security account.
 //   Zone admins: staff in their zone and security accounts they created.
-// Residents reset with a new activation code instead.
+// Residents get a new password from their record (resident-login).
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { temporaryPassword } from "../_shared/accounts.ts";
@@ -73,7 +73,7 @@ Deno.serve(async (req) => {
       .maybeSingle();
 
     if (!target || !STAFF_ROLES.includes(target.role)) {
-      return json({ error: "Staff account not found. Residents reset with a new activation code." }, 404);
+      return json({ error: "Staff account not found. For residents, use Get sign-in password on their record." }, 404);
     }
 
     if (caller.role === "zone_admin") {

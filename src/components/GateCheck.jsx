@@ -130,6 +130,7 @@ export default function GateCheck({ officerName }) {
             {isVisitor && result.resident_name && (
               <dl>
                 <dt>Visitor</dt><dd>{result.resident_name}</dd>
+                {result.party_size > 1 && <><dt>Group</dt><dd><strong>{result.party_size} people</strong></dd></>}
                 <dt>Visiting</dt><dd>{result.host_name}</dd>
                 <dt>Address</dt><dd>{result.property_address} ({result.property_code})</dd>
                 <dt>Zone</dt><dd>{result.zone_name}</dd>

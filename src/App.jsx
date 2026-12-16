@@ -1023,6 +1023,26 @@ function App() {
     ...vehicles.map(item => ({ kind: 'vehicles', key: `v-${item.id}`, id: item.id, zoneId: item.zoneId, zone: item.zone, rawStatus: item.rawStatus, title: item.plate, detail: `${item.owner} · ${item.property}` }))
   ]
 
+  // After approval a resident with a phone number gets a sign-in account.
+  function handleResidentLogin(residentId, result) {
+    if (['created', 'reset', 'shared', 'has_account'].includes(result.status)) {
+      setResidents(old => old.map(item => item.id === residentId ? { ...item, hasPortalAccount: true } : item))
+    }
+    if (result.temporary_password) {
+      setSecurityCredentials({
+        title: 'Resident approved',
+        resident: true,
+        phone: result.phone,
+        temporaryPassword: result.temporary_password,
+        fullName: result.full_name
+      })
+    } else if (result.status === 'shared') {
+      notify(`${result.full_name} shares ${result.holder_name}'s phone number, so they share that sign-in.`)
+    } else if (result.message) {
+      notify(result.message)
+    }
+  }
+
   function handleCensusReviewed(kind, id, rawStatus) {
     const label = rawStatus === 'approved' ? 'Approved' : 'Rejected'
     if (kind === 'residents') setResidents(old => old.map(item => item.id === id ? { ...item, rawStatus, status: label } : item))
@@ -2371,7 +2391,7 @@ function App() {
             )}
           </section>}
 
-          {page === 'Approvals' && isAdmin && <Suspense fallback={pageLoading}><CensusReviewQueue items={censusReviewItems} currentRole={currentRole} currentZoneId={currentZoneId} onReviewed={handleCensusReviewed} notify={notify} /></Suspense>}
+          {page === 'Approvals' && isAdmin && <Suspense fallback={pageLoading}><CensusReviewQueue items={censusReviewItems} currentRole={currentRole} currentZoneId={currentZoneId} onReviewed={handleCensusReviewed} onResidentLogin={handleResidentLogin} notify={notify} /></Suspense>}
 
           {page === 'Approvals' && <section className="panel data-panel">
             <div className="panel-heading">
@@ -2461,7 +2481,7 @@ function App() {
 
       {notice && <div className="toast"><CheckCircle2 size={18} />{notice}</div>}
 
-      {accessCodeResident && <Suspense fallback={null}><AccessCodeModal resident={accessCodeResident} onClose={() => setAccessCodeResident(null)} notify={notify} /></Suspense>}
+      {accessCodeResident && <Suspense fallback={null}><AccessCodeModal resident={accessCodeResident} onClose={() => setAccessCodeResident(null)} notify={notify} onAccountReady={id => setResidents(old => old.map(item => item.id === id ? { ...item, hasPortalAccount: true } : item))} /></Suspense>}
 
       {phoneEdit && <div className="modal-backdrop" role="presentation">
         <form className="modal" role="dialog" aria-modal="true" aria-labelledby="phone-edit-title" onSubmit={savePhoneEdit}>
@@ -2499,7 +2519,9 @@ function App() {
           <label>Temporary password
             <input readOnly value={securityCredentials.temporaryPassword} />
           </label>
-          <div className="modal-note"><AlertCircle size={15} /> They sign in on the normal login page with this phone number and the temporary password, then choose their own password (at least 12 characters with uppercase, lowercase and a number).</div>
+          <div className="modal-note"><AlertCircle size={15} /> {securityCredentials.resident
+            ? 'They sign in on the login page with this phone number and the temporary password (capital letters or small, either works), then choose their own password of at least 8 letters and numbers.'
+            : 'They sign in on the normal login page with this phone number and the temporary password, then choose their own password (at least 12 characters with uppercase, lowercase and a number).'}</div>
           <div className="modal-actions">
             <button
               type="button"

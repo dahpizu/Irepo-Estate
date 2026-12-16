@@ -29,3 +29,18 @@ export function temporaryPassword(length = 10): string {
   }
   return chars.join("");
 }
+
+// Short temporary password for residents: 6 characters, capital letters and
+// digits only (easy to read out or write down), at least one of each.
+export function residentTemporaryPassword(): string {
+  const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const digits = "23456789";
+  const pick = (set: string) => set[crypto.getRandomValues(new Uint32Array(1))[0] % set.length];
+  const chars = [pick(letters), pick(digits)];
+  while (chars.length < 6) chars.push(pick(letters + digits));
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join("");
+}

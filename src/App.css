@@ -228,3 +228,8 @@ tbody td:first-child{padding-left:21px}
 .staff-actions{display:flex;gap:6px;flex-wrap:wrap}
 .staff-actions .button{height:30px;padding:0 10px}
 .muted-text{color:#8a96a8;font-size:11px}
+.portal-note{margin:0;font-size:11px;line-height:1.6;color:#4c5b70}
+.office-visitor-form{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.office-visitor-form label:first-child,.office-visitor-form .modal-note,.office-visitor-actions{grid-column:1/-1}
+.office-visitor-actions{display:flex;justify-content:flex-end;gap:8px}
+@media print{.portal-box{display:none}}

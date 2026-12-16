@@ -1,38 +1,52 @@
 import { useEffect, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
-import { AlertCircle, KeyRound, Printer, Smartphone, X } from 'lucide-react'
+import { AlertCircle, KeyRound, Printer, Smartphone, Ticket, X } from 'lucide-react'
 import { formatPhone } from '../lib/phone'
 import { supabase } from '../lib/supabase'
 
 // Shows, issues and revokes one resident's gate access code.
 // Only central admins and the resident's zone admin can open this;
 // the database enforces the same rule.
-export default function AccessCodeModal({ resident, onClose, notify }) {
+export default function AccessCodeModal({ resident, onClose, notify, onAccountReady }) {
   const [activeCode, setActiveCode] = useState(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [activation, setActivation] = useState(null)
+  const [signIn, setSignIn] = useState(null)
+  const [hasAccount, setHasAccount] = useState(Boolean(resident.hasPortalAccount))
+  const [showVisitorForm, setShowVisitorForm] = useState(false)
   const isApproved = resident.rawStatus === 'approved'
 
-  async function issueActivation() {
-    if (resident.hasPortalAccount && !window.confirm(
-      `${resident.name} already has a portal account. A new activation code lets them set a new password (use this if they forgot it). Continue?`
+  // Creates the resident's sign-in, or gives them a new temporary password.
+  async function getSignInPassword() {
+    if (hasAccount && !window.confirm(
+      `Give ${resident.name} a new temporary password? Their current password will stop working.`
     )) return
 
     setBusy(true)
     setError('')
-    const { data, error: activationError } = await supabase.rpc('issue_resident_activation', {
-      p_resident_id: resident.id
+    const { data, error: loginError } = await supabase.functions.invoke('resident-login', {
+      body: { resident_id: resident.id, reset: hasAccount }
     })
     setBusy(false)
 
-    if (activationError) {
-      setError(activationError.message)
+    if (loginError) {
+      let detail = loginError.message
+      try {
+        detail = (await loginError.context?.json())?.error || detail
+      } catch {
+        // Keep the general message.
+      }
+      setError(detail)
       return
     }
-    const row = Array.isArray(data) ? data[0] : data
-    setActivation({ code: row.activation_code, expiresAt: row.expires_at, phone: row.phone_on_record })
+    if (data?.status === 'no_phone') {
+      setError(data.message)
+      return
+    }
+    setHasAccount(true)
+    onAccountReady?.(resident.id)
+    setSignIn(data)
   }
 
   useEffect(() => {
@@ -144,25 +158,41 @@ export default function AccessCodeModal({ resident, onClose, notify }) {
             <div className="portal-box-head">
               <Smartphone size={18} />
               <div>
-                <strong>Resident portal</strong>
-                <span>{resident.hasPortalAccount ? 'Account active. They sign in with their phone number.' : 'No account yet.'}</span>
+                <strong>Resident sign-in</strong>
+                <span>{hasAccount ? 'Has an account. They sign in with their phone number.' : 'No sign-in yet.'}</span>
               </div>
             </div>
-            {activation ? (
+            {signIn?.temporary_password ? (
               <div className="portal-activation">
-                <span>Activation code</span>
-                <div className="access-code-value">{activation.code}</div>
+                <span>TEMPORARY PASSWORD</span>
+                <div className="access-code-value">{signIn.temporary_password}</div>
                 <p>
-                  Give this to {resident.name} in person. On the sign-in page they tap <strong>Activate your account</strong> and enter
-                  {activation.phone ? <> their phone <strong>{formatPhone(activation.phone)}</strong></> : ' their phone number'}, this code and a new password.
-                  Expires {new Date(activation.expiresAt).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}. It is shown only once.
+                  Give this to {resident.name} in person. They sign in with their phone <strong>{formatPhone(signIn.phone)}</strong> and
+                  this password, then choose their own. It is shown only once.
                 </p>
               </div>
+            ) : signIn?.status === 'shared' ? (
+              <p className="portal-note">{resident.name} shares a phone number with {signIn.holder_name}, so they use {signIn.holder_name}'s sign-in. Both homes show in that account.</p>
             ) : (
-              <button type="button" className="button button-secondary" disabled={busy} onClick={issueActivation}>
-                {resident.hasPortalAccount ? 'Issue new activation code (password reset)' : 'Issue activation code'}
+              <button type="button" className="button button-secondary" disabled={busy} onClick={getSignInPassword}>
+                {hasAccount ? 'New temporary password (forgot password)' : 'Get sign-in password'}
               </button>
             )}
+          </div>
+        )}
+
+        {isApproved && !loading && (
+          <div className="portal-box">
+            <div className="portal-box-head">
+              <Ticket size={18} />
+              <div>
+                <strong>Visitor code for this resident</strong>
+                <span>For residents without a smartphone. Read the code to them, or to their visitor.</span>
+              </div>
+            </div>
+            {showVisitorForm
+              ? <OfficeVisitorForm resident={resident} notify={notify} onDone={() => setShowVisitorForm(false)} />
+              : <button type="button" className="button button-secondary" onClick={() => setShowVisitorForm(true)}>Create visitor code</button>}
           </div>
         )}
 
@@ -179,5 +209,89 @@ export default function AccessCodeModal({ resident, onClose, notify }) {
         </div>
       </section>
     </div>
+  )
+}
+
+const visitWindows = {
+  today: () => { const end = new Date(); end.setHours(23, 59, 0, 0); return [new Date(), end] },
+  tomorrow: () => {
+    const start = new Date(); start.setDate(start.getDate() + 1); start.setHours(0, 0, 0, 0)
+    const end = new Date(start); end.setHours(23, 59, 0, 0)
+    return [start, end]
+  },
+  week: () => { const end = new Date(); end.setDate(end.getDate() + 7); return [new Date(), end] }
+}
+
+function OfficeVisitorForm({ resident, notify, onDone }) {
+  const [name, setName] = useState('')
+  const [people, setPeople] = useState(1)
+  const [when, setWhen] = useState('today')
+  const [singleUse, setSingleUse] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [created, setCreated] = useState(null)
+
+  async function submit(event) {
+    event.preventDefault()
+    setError('')
+    const [from, until] = visitWindows[when]()
+    setBusy(true)
+    const { data, error: createError } = await supabase.rpc('create_visitor_invitation', {
+      p_resident_id: resident.id,
+      p_visitor_name: name,
+      p_valid_from: from.toISOString(),
+      p_valid_until: until.toISOString(),
+      p_single_use: singleUse,
+      p_party_size: Number(people) || 1
+    })
+    setBusy(false)
+    if (createError) return setError(createError.message)
+    const row = Array.isArray(data) ? data[0] : data
+    setCreated({ code: row.visitor_code, until: row.valid_until })
+    notify(`Visitor code created for ${name.trim()}.`)
+  }
+
+  if (created) {
+    return (
+      <div className="portal-activation">
+        <span>VISITOR CODE</span>
+        <div className="access-code-value">{created.code}</div>
+        <p>
+          For {name.trim()}{Number(people) > 1 ? ` and their group (${people} people)` : ''}, visiting {resident.name}.
+          Valid until {new Date(created.until).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}.
+          {singleUse ? ' Works for one entry.' : ' Works for several entries.'}
+        </p>
+        <button type="button" className="button button-secondary" onClick={onDone}>Done</button>
+      </div>
+    )
+  }
+
+  return (
+    <form className="office-visitor-form" onSubmit={submit}>
+      <label>Visitor's name *
+        <input required minLength={2} maxLength={80} value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Tunde Bakare" />
+      </label>
+      <label>Number of people
+        <input type="number" min={1} max={30} value={people} onChange={e => setPeople(e.target.value)} />
+      </label>
+      <label>When
+        <select value={when} onChange={e => setWhen(e.target.value)}>
+          <option value="today">Today</option>
+          <option value="tomorrow">Tomorrow</option>
+          <option value="week">Next 7 days</option>
+        </select>
+      </label>
+      <label>Entry
+        <select value={singleUse ? 'single' : 'multiple'} onChange={e => setSingleUse(e.target.value === 'single')}>
+          <option value="single">One entry (the group arrives together)</option>
+          <option value="multiple">Several entries (they come and go)</option>
+        </select>
+      </label>
+      {error && <div className="modal-note access-error"><AlertCircle size={15} /> {error}</div>}
+      <div className="office-visitor-actions">
+        <button type="button" className="button button-secondary" onClick={onDone}>Cancel</button>
+        <button type="submit" className="button button-primary" disabled={busy}>{busy ? 'Creating…' : 'Create code'}</button>
+      </div>
+    </form>
   )
 }

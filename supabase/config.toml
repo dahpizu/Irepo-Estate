@@ -22,14 +22,15 @@ verify_jwt = false
 enabled = true
 verify_jwt = true
 
-[functions.activate-resident-account]
-enabled = true
-verify_jwt = false
 
 [functions.phone-login]
 enabled = true
 verify_jwt = false
 
 [functions.reset-staff-password]
+enabled = true
+verify_jwt = true
+
+[functions.resident-login]
 enabled = true
 verify_jwt = true

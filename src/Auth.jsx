@@ -1,17 +1,18 @@
 import { useEffect, useState } from 'react';
 import { supabase } from './lib/supabase';
 import { ProfileContext } from './lib/profile';
-import { normalizePhone, residentLoginEmail } from './lib/phone';
+import { normalizePhone } from './lib/phone';
 import {
   AlertCircle, ArrowLeft, Building2, CheckCircle2, ClipboardCheck,
   Eye, EyeOff, KeyRound, Phone, ShieldCheck, Ticket, Users,
 } from 'lucide-react';
 import './Auth.css';
 
-const STRONG_PASSWORD_RULE = 'Use at least 12 characters, including uppercase, lowercase and a number.';
-
-function isStrongPassword(value) {
-  return value.length >= 12 && /[a-z]/.test(value) && /[A-Z]/.test(value) && /[0-9]/.test(value);
+// Residents choose a simpler password than staff, who can see census data.
+function passwordRule(role) {
+  return role === 'resident'
+    ? { min: 8, text: 'Use at least 8 characters with letters and numbers.', ok: v => v.length >= 8 && /[A-Za-z]/.test(v) && /[0-9]/.test(v) }
+    : { min: 12, text: 'Use at least 12 characters, including uppercase, lowercase and a number.', ok: v => v.length >= 12 && /[a-z]/.test(v) && /[A-Z]/.test(v) && /[0-9]/.test(v) };
 }
 
 // Turn technical errors into something a person can act on.
@@ -139,7 +140,6 @@ export default function Auth({ children }) {
   const [profileReloadKey, setProfileReloadKey] = useState(0);
   const [view, setView] = useState('login'); // login | activate | forgot
   const [phone, setPhone] = useState('');
-  const [activationCode, setActivationCode] = useState('');
   const [password, setPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -264,49 +264,6 @@ export default function Auth({ children }) {
     }
   }
 
-  async function handleActivate(event) {
-    event.preventDefault();
-    if (!supabase || busy) return;
-
-    setMessage('');
-    if (!normalizePhone(phone)) {
-      setMessage('Enter your phone number, e.g. 0803 123 4567.');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setMessage("The two passwords don't match.");
-      return;
-    }
-    if (newPassword.length < 8 || !/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
-      setMessage('Use at least 8 characters with letters and numbers.');
-      return;
-    }
-
-    setBusy(true);
-    try {
-      const { data, error } = await supabase.functions.invoke('activate-resident-account', {
-        body: { phone, code: activationCode, password: newPassword },
-      });
-      if (error) throw new Error((await functionErrorDetail(error)) || error.message);
-      if (data?.error) throw new Error(data.error);
-
-      const { error: signInError } = await supabase.auth.signInWithPassword({
-        email: residentLoginEmail(phone),
-        password: newPassword,
-      });
-      if (signInError) throw signInError;
-
-      setActivationCode('');
-      setNewPassword('');
-      setConfirmPassword('');
-      setView('login');
-    } catch (error) {
-      setMessage(friendlyError(error));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function handleNewPassword(event) {
     event.preventDefault();
     if (!supabase || busy) return;
@@ -317,8 +274,8 @@ export default function Auth({ children }) {
       setMessage("The two passwords don't match.");
       return;
     }
-    if (!isStrongPassword(newPassword)) {
-      setMessage(STRONG_PASSWORD_RULE);
+    if (!passwordRule(profile?.role).ok(newPassword)) {
+      setMessage(passwordRule(profile?.role).text);
       return;
     }
 
@@ -359,11 +316,12 @@ export default function Auth({ children }) {
     );
   }
 
+  const rule = passwordRule(profile?.role);
   const newPasswordForm = (
     <form onSubmit={handleNewPassword} noValidate>
-      <PasswordField label="New password" value={newPassword} onChange={setNewPassword} autoComplete="new-password" placeholder="At least 12 characters" autoFocus />
+      <PasswordField label="New password" value={newPassword} onChange={setNewPassword} autoComplete="new-password" placeholder={`At least ${rule.min} characters`} autoFocus />
       <PasswordField label="Confirm new password" value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" placeholder="Type it again" />
-      <p className="auth-hint">{STRONG_PASSWORD_RULE}</p>
+      <p className="auth-hint">{rule.text}</p>
       <Notice>{message}</Notice>
       <button className="auth-submit" type="submit" disabled={busy}>
         {busy ? 'Saving…' : 'Save new password'}
@@ -388,44 +346,6 @@ export default function Auth({ children }) {
     return <ProfileContext.Provider value={profile}>{children}</ProfileContext.Provider>;
   }
 
-  if (view === 'activate') {
-    return (
-      <AuthShell>
-        <button className="auth-back" type="button" onClick={() => showView('login')}>
-          <ArrowLeft size={16} /> Back to sign in
-        </button>
-        <p className="auth-eyebrow">RESIDENTS AND LANDLORDS</p>
-        <h1>Activate your account</h1>
-        <p className="auth-subtitle">Use the activation code from your zone office. A new code also lets you reset a forgotten password.</p>
-
-        <form onSubmit={handleActivate} noValidate>
-          <label className="auth-field">
-            <span>Phone number</span>
-            <div className="auth-input-wrap">
-              <Phone size={17} aria-hidden="true" />
-              <input type="tel" inputMode="tel" value={phone} onChange={event => setPhone(event.target.value)} required autoComplete="tel" placeholder="0803 123 4567" autoFocus />
-            </div>
-          </label>
-          <label className="auth-field">
-            <span>6-digit activation code</span>
-            <div className="auth-input-wrap">
-              <Ticket size={17} aria-hidden="true" />
-              <input value={activationCode} onChange={event => setActivationCode(event.target.value.replace(/\D/g, '').slice(0, 6))} required inputMode="numeric" pattern="[0-9]{6}" autoComplete="one-time-code" spellCheck="false" placeholder="6-digit code" maxLength={6} />
-            </div>
-          </label>
-          <PasswordField label="Choose a password" value={newPassword} onChange={setNewPassword} autoComplete="new-password" placeholder="At least 8 characters" />
-          <PasswordField label="Confirm password" value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" placeholder="Type it again" />
-          <p className="auth-hint">Use at least 8 characters with letters and numbers.</p>
-          <Notice>{message}</Notice>
-          <button className="auth-submit" type="submit" disabled={busy}>
-            {busy ? <><span className="auth-spinner small" aria-hidden="true" /> Activating…</> : 'Activate and sign in'}
-          </button>
-        </form>
-        <p className="auth-hint centered">No code yet? Your record must be approved first. Ask your zone office.</p>
-      </AuthShell>
-    );
-  }
-
   if (view === 'forgot') {
     return (
       <AuthShell>
@@ -438,10 +358,7 @@ export default function Auth({ children }) {
         <div className="auth-help-list">
           <div>
             <strong>Residents and landlords</strong>
-            <p>Ask your zone office for a new activation code, then use it to choose a new password.</p>
-            <button type="button" className="auth-secondary" onClick={() => showView('activate')}>
-              <Ticket size={16} /> I have a code
-            </button>
+            <p>Ask your zone office or the estate office. They'll give you a new 6-character temporary password, and you'll choose your own after signing in.</p>
           </div>
           <div>
             <strong>Staff and security</strong>
@@ -486,12 +403,9 @@ export default function Auth({ children }) {
         </button>
       </form>
 
-      <div className="auth-activate">
-        <span>Resident or landlord signing in for the first time?</span>
-        <button type="button" className="auth-secondary" onClick={() => showView('activate')}>
-          <Ticket size={16} /> Activate your account
-        </button>
-      </div>
+      <p className="auth-hint centered">
+        First time? Use the temporary password from the estate office. You'll choose your own straight after.
+      </p>
     </AuthShell>
   );
 }

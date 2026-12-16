@@ -29,13 +29,16 @@ the census tools, the security gate check, or the resident/landlord portal. Each
 phone number belongs to one active account. Admins create staff and security accounts
 with a phone number and a temporary password; the person chooses their own password
 at first sign-in. A forgotten staff password is reset by an admin (Staff → Reset
-password), and a resident gets a new activation code from the zone office.
+password), and a resident's from their record (Access code → New temporary password).
 
 **Residents, tenants and landlords** (role `resident`) use the resident portal, not the
-estate app. They sign in with phone number + password after an admin gives them an
-activation code (Residents → Access & portal). In the portal they see their gate pass
-(QR), their household and vehicles, and create visitor codes (single or multiple entry,
-up to 7 days, 10 per day). Landlords also see every unit in their buildings and the
+estate app. When an admin approves a resident who has a phone number, their account
+is created with a 6-character temporary password (capital letters and digits) for the
+admin to hand over; they choose their own password at first sign-in. People sharing
+one phone number share one account. In the portal they see their gate pass (QR),
+their household and vehicles, and create visitor codes: single or multiple entry, for
+1–30 people (e.g. a family visit), up to 7 days, 10 per day. Admins can also create
+visitor codes for residents without a smartphone (Residents → Access code). Landlords also see every unit in their buildings and the
 names of the people living there. Residents never read census tables directly; the
 portal reads only through `my_portal()`.
 
@@ -86,7 +89,7 @@ supabase/
     create-security-account/           create a security officer account
     reset-staff-password/              admin gives staff a new temporary password
     complete-security-password-change/ first-sign-in password change (any role)
-    activate-resident-account/         resident activation with a zone-office code
+    resident-login/                    resident account on approval / new temporary password
     security-login/                    legacy username login, no longer used
     _shared/                           rate limiting and account helpers
 ```
@@ -120,7 +123,7 @@ schema. Refresh it after schema changes with:
 | `reset-staff-password` | on | Admin sets a new temporary password for staff in their scope |
 | `complete-security-password-change` | on | First-sign-in password change (any role) |
 | `security-login` | off | Legacy username login; unused, can be deleted |
-| `activate-resident-account` | off | Phone + activation code → resident login (rate limited) |
+| `resident-login` | on | Admin creates a resident's account, or gives a new temporary password |
 
 ## Gate access codes
 

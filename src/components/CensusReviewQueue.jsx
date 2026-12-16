@@ -14,7 +14,7 @@ const reviewable = ['draft', 'pending_zone', 'pending_central']
 // Approve or reject census people, households and vehicles.
 // Zone admins see their own zone; central admins see every zone.
 // The database enforces the same rule.
-export default function CensusReviewQueue({ items, currentRole, currentZoneId, onReviewed, notify }) {
+export default function CensusReviewQueue({ items, currentRole, currentZoneId, onReviewed, onResidentLogin, notify }) {
   const [busyId, setBusyId] = useState('')
 
   const canReview = item =>
@@ -42,6 +42,26 @@ export default function CensusReviewQueue({ items, currentRole, currentZoneId, o
 
     onReviewed(item.kind, item.id, data.status)
     notify(`${item.title} ${nextStatus}.`)
+
+    // Approved people get a sign-in account straight away.
+    if (item.kind === 'residents' && data.status === 'approved') {
+      setBusyId(item.key)
+      const { data: login, error: loginError } = await supabase.functions.invoke('resident-login', {
+        body: { resident_id: item.id }
+      })
+      setBusyId('')
+      if (loginError) {
+        let detail = loginError.message
+        try {
+          detail = (await loginError.context?.json())?.error || detail
+        } catch {
+          // Keep the general message.
+        }
+        notify(`${item.title} is approved, but their sign-in wasn't created: ${detail} Use Get sign-in password on their record to try again.`)
+        return
+      }
+      onResidentLogin?.(item.id, login)
+    }
   }
 
   return (
