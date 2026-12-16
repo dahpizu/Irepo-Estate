@@ -9,7 +9,7 @@
 // `create` is safe to run again: it resets the demo accounts and prints a new
 // shared password. Set DEMO_PASSWORD to choose your own (12+ characters with
 // upper case, lower case and a number).
-// `disable` blocks all demo logins and closes the demo census campaign.
+// `disable` closes the demo census campaign and blocks all demo logins.
 
 import { readFileSync } from 'node:fs'
 import { randomInt } from 'node:crypto'
@@ -61,9 +61,11 @@ if (!['create', 'disable'].includes(mode)) {
   fail('Usage: node scripts/demo-accounts.mjs create|disable')
 }
 
-const url = process.env.SUPABASE_URL || readEnvFile().VITE_SUPABASE_URL
+const envFile = readEnvFile()
+const url = process.env.SUPABASE_URL || envFile.VITE_SUPABASE_URL
+const publishableKey = envFile.VITE_SUPABASE_PUBLISHABLE_KEY
 const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
-if (!url) fail('Supabase URL not found in .env.local (VITE_SUPABASE_URL).')
+if (!url || !publishableKey) fail('Supabase URL or publishable key not found in .env.local.')
 if (!serviceKey) fail('Set SUPABASE_SERVICE_ROLE_KEY (Project Settings -> API Keys -> service_role / secret key).')
 
 const password = process.env.DEMO_PASSWORD || generatePassword()
@@ -94,6 +96,31 @@ async function zoneIdFor(code) {
   const { data, error } = await admin.from('zones').select('id').eq('code', code).single()
   if (error) throw new Error(`Zone ${code} not found: ${error.message}`)
   return data.id
+}
+
+// Campaign tables only change through the campaign functions, which
+// require a signed-in central admin, so act as the demo central admin.
+async function signInAsCentral() {
+  const client = createClient(url, publishableKey, {
+    auth: { persistSession: false, autoRefreshToken: false }
+  })
+  const central = accounts.find(account => account.key === 'central')
+  const { error } = await client.auth.signInWithPassword({ email: central.email, password })
+  if (error) throw new Error(`Could not sign in as the demo central admin: ${error.message}`)
+  return client
+}
+
+async function findDemoCampaign(client) {
+  const { data, error } = await client
+    .from('census_campaigns')
+    .select('id, status')
+    .eq('name', DEMO_CAMPAIGN)
+    .neq('status', 'closed')
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (error) throw new Error(`Demo campaign lookup: ${error.message}`)
+  return data
 }
 
 async function createAll() {
@@ -140,41 +167,32 @@ async function createAll() {
   }
 
   // A census officer only sees data while assigned to an active campaign.
-  const zoneA = await zoneIdFor('A')
-  let { data: campaign } = await admin
-    .from('census_campaigns').select('id').eq('name', DEMO_CAMPAIGN).maybeSingle()
+  const central = await signInAsCentral()
+  let campaign = await findDemoCampaign(central)
 
   if (!campaign) {
-    const { data, error } = await admin.from('census_campaigns').insert({
-      name: DEMO_CAMPAIGN,
-      description: 'Created by scripts/demo-accounts.mjs for testing. Safe to close.',
-      status: 'active',
-      created_by: ids.central,
-      started_at: new Date().toISOString()
-    }).select('id').single()
+    const { data: id, error } = await central.rpc('create_census_campaign', {
+      p_name: DEMO_CAMPAIGN,
+      p_description: 'Created by scripts/demo-accounts.mjs for testing. Safe to close.'
+    })
     if (error) throw new Error(`Demo campaign: ${error.message}`)
-    campaign = data
-  } else {
-    const { error } = await admin.from('census_campaigns')
-      .update({ status: 'active', closed_at: null, paused_at: null })
-      .eq('id', campaign.id)
-    if (error) throw new Error(`Demo campaign: ${error.message}`)
+    campaign = { id, status: 'created' }
   }
 
-  const { error: zoneError } = await admin.from('census_campaign_zones')
-    .upsert({ campaign_id: campaign.id, zone_id: zoneA }, { onConflict: 'campaign_id,zone_id', ignoreDuplicates: true })
-  if (zoneError) throw new Error(`Demo campaign zone: ${zoneError.message}`)
+  if (campaign.status !== 'active') {
+    const { error } = await central.rpc('set_census_campaign_status', {
+      p_campaign_id: campaign.id,
+      p_new_status: 'active'
+    })
+    if (error) throw new Error(`Starting demo campaign: ${error.message}`)
+  }
 
-  const { error: officerError } = await admin.from('census_campaign_officers')
-    .upsert({
-      campaign_id: campaign.id,
-      officer_id: ids.census,
-      zone_id: zoneA,
-      assigned_by: ids.central,
-      revoked_at: null,
-      revoked_by: null
-    }, { onConflict: 'campaign_id,officer_id' })
-  if (officerError) throw new Error(`Demo officer assignment: ${officerError.message}`)
+  const { error: assignError } = await central.rpc('assign_census_officer', {
+    p_campaign_id: campaign.id,
+    p_officer_id: ids.census
+  })
+  if (assignError) throw new Error(`Assigning demo census officer: ${assignError.message}`)
+  await central.auth.signOut()
 
   console.log('\nDemo accounts ready. All use the same password:\n')
   console.log(`  Password: ${password}\n`)
@@ -188,6 +206,37 @@ async function createAll() {
 }
 
 async function disableAll() {
+  // Close the demo campaign first, while the demo central admin can still sign in.
+  try {
+    const centralUser = await findUser(emailFor(accounts.find(account => account.key === 'central')))
+    if (!centralUser) throw new Error('demo central admin not found')
+    const { error: resetError } = await admin.auth.admin.updateUserById(centralUser.id, {
+      password,
+      ban_duration: 'none'
+    })
+    if (resetError) throw resetError
+    const central = await signInAsCentral()
+    const campaign = await findDemoCampaign(central)
+    if (campaign) {
+      const censusUser = await findUser(emailFor(accounts.find(account => account.key === 'census')))
+      if (censusUser) {
+        await central.rpc('revoke_census_officer_assignment', {
+          p_campaign_id: campaign.id,
+          p_officer_id: censusUser.id
+        })
+      }
+      const { error } = await central.rpc('set_census_campaign_status', {
+        p_campaign_id: campaign.id,
+        p_new_status: 'closed'
+      })
+      if (error) throw error
+      console.log('  Closed the demo census campaign')
+    }
+    await central.auth.signOut()
+  } catch (error) {
+    console.log(`  Could not close the demo campaign (${error.message}). Close it from the Census Campaigns page.`)
+  }
+
   for (const account of accounts) {
     const user = await findUser(emailFor(account))
     if (!user) continue
@@ -196,17 +245,6 @@ async function disableAll() {
     console.log(`  Disabled ${account.label}`)
   }
 
-  const { data: campaign } = await admin
-    .from('census_campaigns').select('id').eq('name', DEMO_CAMPAIGN).maybeSingle()
-  if (campaign) {
-    await admin.from('census_campaign_officers')
-      .update({ revoked_at: new Date().toISOString() })
-      .eq('campaign_id', campaign.id).is('revoked_at', null)
-    await admin.from('census_campaigns')
-      .update({ status: 'closed', closed_at: new Date().toISOString() })
-      .eq('id', campaign.id)
-    console.log('  Closed the demo census campaign')
-  }
   console.log('\nDone. Run `create` again any time to re-enable them with a new password.\n')
 }
 
