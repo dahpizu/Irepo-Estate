@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import './App.css'
 import { supabase } from './lib/supabase'
+import { useProfile } from './lib/profile'
 import { Empty, PropertyTable, Status } from './components/RecordDisplay'
 
 // Only central admins open this page, so load it on demand.
@@ -66,9 +67,10 @@ function App() {
   const [staff, setStaff] = useState([])
   const [staffRoleFilter, setStaffRoleFilter] = useState('All Roles')
   const [staffZoneFilter, setStaffZoneFilter] = useState('All Zones')
-  const [currentRole, setCurrentRole] = useState('')
-  const [currentFullName, setCurrentFullName] = useState('')
-  const [currentZoneId, setCurrentZoneId] = useState(null)
+  const profile = useProfile()
+  const currentRole = profile?.role || ''
+  const currentFullName = profile?.full_name || ''
+  const currentZoneId = profile?.zone_id || null
   const [availableZones, setAvailableZones] = useState([])
   const [availableStreets, setAvailableStreets] = useState([])
   const [censusSettings, setCensusSettings] = useState([])
@@ -143,63 +145,6 @@ function App() {
     loadCensusSettings()
     return () => {
       cancelled = true
-    }
-  }, [])
-
-  useEffect(() => {
-    if (!supabase) return
-
-    let cancelled = false
-    let requestNumber = 0
-
-    async function loadCurrentRole() {
-      const thisRequest = ++requestNumber
-
-      const { data: authData, error: authError } =
-        await supabase.auth.getUser()
-
-      if (cancelled || thisRequest !== requestNumber) return
-
-      if (authError || !authData.user) {
-        setCurrentRole('')
-        setCurrentFullName('')
-        setCurrentZoneId(null)
-        return
-      }
-
-      const { data: profile, error: profileError } = await supabase
-        .from('profiles')
-        .select('full_name, role, active, zone_id')
-        .eq('id', authData.user.id)
-        .single()
-
-      if (cancelled || thisRequest !== requestNumber) return
-
-      if (profileError || !profile || profile.active !== true) {
-        console.error(
-          'Could not verify an active staff profile:',
-          profileError?.message || 'Profile inactive or missing'
-        )
-        setCurrentRole('')
-        setCurrentFullName('')
-        setCurrentZoneId(null)
-        return
-      }
-
-      setCurrentRole(profile.role || '')
-      setCurrentFullName(profile.full_name || '')
-      setCurrentZoneId(profile.zone_id || null)
-    }
-
-    loadCurrentRole()
-
-    const { data: authListener } = supabase.auth.onAuthStateChange(() => {
-      loadCurrentRole()
-    })
-
-    return () => {
-      cancelled = true
-      authListener.subscription.unsubscribe()
     }
   }, [])
 
@@ -1098,8 +1043,6 @@ function App() {
       return
     }
 
-    setCurrentRole('')
-    setCurrentZoneId(null)
     notify('You have been signed out.')
   }
 

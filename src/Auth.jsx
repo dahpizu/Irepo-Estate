@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { supabase } from './lib/supabase';
+import { ProfileContext } from './lib/profile';
 import {
   AlertCircle, ArrowLeft, Building2, CheckCircle2, ClipboardCheck,
   Eye, EyeOff, KeyRound, Mail, ShieldCheck, UserRound, Users,
@@ -226,7 +227,7 @@ export default function Auth({ children }) {
 
       const { data, error } = await supabase
         .from('profiles')
-        .select('full_name, role, username, security_rank, must_change_password, active')
+        .select('id, full_name, role, zone_id, username, security_rank, must_change_password, active')
         .eq('id', session.user.id)
         .maybeSingle();
 
@@ -431,7 +432,9 @@ export default function Auth({ children }) {
     );
   }
 
-  if (session && profile) return children;
+  if (session && profile) {
+    return <ProfileContext.Provider value={profile}>{children}</ProfileContext.Provider>;
+  }
 
   if (view === 'forgot') {
     return (
