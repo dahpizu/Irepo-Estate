@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
-import { AlertCircle, KeyRound, Printer, X } from 'lucide-react'
+import { AlertCircle, KeyRound, Printer, Smartphone, X } from 'lucide-react'
+import { formatPhone } from '../lib/phone'
 import { supabase } from '../lib/supabase'
 
 // Shows, issues and revokes one resident's gate access code.
@@ -11,7 +12,28 @@ export default function AccessCodeModal({ resident, onClose, notify }) {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [activation, setActivation] = useState(null)
   const isApproved = resident.rawStatus === 'approved'
+
+  async function issueActivation() {
+    if (resident.hasPortalAccount && !window.confirm(
+      `${resident.name} already has a portal account. A new activation code lets them set a new password (use this if they forgot it). Continue?`
+    )) return
+
+    setBusy(true)
+    setError('')
+    const { data, error: activationError } = await supabase.rpc('issue_resident_activation', {
+      p_resident_id: resident.id
+    })
+    setBusy(false)
+
+    if (activationError) {
+      setError(activationError.message)
+      return
+    }
+    const row = Array.isArray(data) ? data[0] : data
+    setActivation({ code: row.activation_code, expiresAt: row.expires_at, phone: row.phone_on_record })
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -114,6 +136,34 @@ export default function AccessCodeModal({ resident, onClose, notify }) {
             <KeyRound size={26} />
             <p>No active access code</p>
             <span>{isApproved ? 'Issue a code to give this resident gate access.' : 'Only approved residents can receive an access code.'}</span>
+          </div>
+        )}
+
+        {isApproved && !loading && (
+          <div className="portal-box">
+            <div className="portal-box-head">
+              <Smartphone size={18} />
+              <div>
+                <strong>Resident portal</strong>
+                <span>{resident.hasPortalAccount ? 'Account active. They sign in with their phone number.' : 'No account yet.'}</span>
+              </div>
+            </div>
+            {activation ? (
+              <div className="portal-activation">
+                <span>Activation code</span>
+                <div className="access-code-value">{activation.code}</div>
+                <p>
+                  Give this to {resident.name} in person. On the sign-in page they choose <strong>Resident → Activate your account</strong> and enter
+                  {activation.phone ? <> their phone <strong>{formatPhone(activation.phone)}</strong></> : ' their phone number'}, this code and a new password.
+                  Expires {new Date(activation.expiresAt).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}. It is shown only once.
+                </p>
+                {!activation.phone && <p className="portal-warning">No phone number is on record, so any phone number can be used with this code.</p>}
+              </div>
+            ) : (
+              <button type="button" className="button button-secondary" disabled={busy} onClick={issueActivation}>
+                {resident.hasPortalAccount ? 'Issue new activation code (password reset)' : 'Issue activation code'}
+              </button>
+            )}
           </div>
         )}
 

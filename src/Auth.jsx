@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { supabase } from './lib/supabase';
 import { ProfileContext } from './lib/profile';
+import { normalizePhone, residentLoginEmail } from './lib/phone';
 import {
   AlertCircle, ArrowLeft, Building2, CheckCircle2, ClipboardCheck,
-  Eye, EyeOff, KeyRound, Mail, ShieldCheck, UserRound, Users,
+  Eye, EyeOff, Home, KeyRound, Mail, Phone, ShieldCheck, Ticket, UserRound, Users,
 } from 'lucide-react';
 import './Auth.css';
 
@@ -28,9 +29,10 @@ const linkError = (() => {
 
 function readSavedMode() {
   try {
-    return localStorage.getItem(LOGIN_MODE_KEY) === 'security' ? 'security' : 'staff';
+    const saved = localStorage.getItem(LOGIN_MODE_KEY);
+    return ['resident', 'staff', 'security'].includes(saved) ? saved : 'resident';
   } catch {
-    return 'staff';
+    return 'resident';
   }
 }
 
@@ -46,9 +48,9 @@ function friendlyError(error, mode = 'staff') {
     return "Can't reach the estate server. Check your internet connection and try again.";
   }
   if (/invalid login credentials|invalid username or password/i.test(text)) {
-    return mode === 'security'
-      ? "That username and password don't match. Check them and try again."
-      : "That email and password don't match. Check them and try again.";
+    if (mode === 'security') return "That username and password don't match. Check them and try again.";
+    if (mode === 'resident') return "That phone number and password don't match. New here? Choose Activate account.";
+    return "That email and password don't match. Check them and try again.";
   }
   if (/email not confirmed/i.test(text)) {
     return "This account hasn't been activated yet. Use the link in your invitation email.";
@@ -134,12 +136,13 @@ function AuthShell({ children }) {
 
         <div className="auth-brand-body">
           <h2>Know every home.<br />Secure every gate.</h2>
-          <p>The estate's census and gate access system, used by administrators, census officers and security.</p>
+          <p>The estate's census, gate access and resident portal, for residents, landlords, administrators and security.</p>
 
           <ul>
             <li><ClipboardCheck size={18} /><span><strong>Zone census</strong>Properties, households, residents and vehicles</span></li>
             <li><Users size={18} /><span><strong>Approvals</strong>Zone review before records are confirmed</span></li>
             <li><ShieldCheck size={18} /><span><strong>Gate access</strong>Personal codes checked by security</span></li>
+            <li><Ticket size={18} /><span><strong>Visitor codes</strong>Residents invite guests from their phone</span></li>
           </ul>
         </div>
 
@@ -170,6 +173,8 @@ export default function Auth({ children }) {
   const [loginMode, setLoginMode] = useState(readSavedMode);
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
+  const [phone, setPhone] = useState('');
+  const [activationCode, setActivationCode] = useState('');
   const [password, setPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -300,6 +305,11 @@ export default function Auth({ children }) {
           refresh_token: data.session.refresh_token,
         });
         if (sessionError) throw sessionError;
+      } else if (loginMode === 'resident') {
+        const loginEmail = residentLoginEmail(phone);
+        if (!loginEmail) throw new Error('Enter your phone number, e.g. 0803 123 4567.');
+        const { error } = await supabase.auth.signInWithPassword({ email: loginEmail, password });
+        if (error) throw error;
       } else {
         const { error } = await supabase.auth.signInWithPassword({
           email: email.trim().toLowerCase(),
@@ -310,6 +320,50 @@ export default function Auth({ children }) {
       setPassword('');
     } catch (error) {
       setMessage(friendlyError(error, loginMode));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleActivate(event) {
+    event.preventDefault();
+    if (!supabase || busy) return;
+
+    setMessage('');
+    if (!normalizePhone(phone)) {
+      setMessage('Enter your phone number, e.g. 0803 123 4567.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setMessage("The two passwords don't match.");
+      return;
+    }
+    if (newPassword.length < 8 || !/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
+      setMessage('Use at least 8 characters with letters and numbers.');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('activate-resident-account', {
+        body: { phone, code: activationCode, password: newPassword },
+      });
+      if (error) throw new Error((await functionErrorDetail(error)) || error.message);
+      if (data?.error) throw new Error(data.error);
+
+      const { error: signInError } = await supabase.auth.signInWithPassword({
+        email: residentLoginEmail(phone),
+        password: newPassword,
+      });
+      if (signInError) throw signInError;
+
+      setActivationCode('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setView('login');
+      switchMode('resident');
+    } catch (error) {
+      setMessage(friendlyError(error, 'resident'));
     } finally {
       setBusy(false);
     }
@@ -436,6 +490,44 @@ export default function Auth({ children }) {
     return <ProfileContext.Provider value={profile}>{children}</ProfileContext.Provider>;
   }
 
+  if (view === 'activate') {
+    return (
+      <AuthShell>
+        <button className="auth-back" type="button" onClick={() => showView('login')}>
+          <ArrowLeft size={16} /> Back to sign in
+        </button>
+        <p className="auth-eyebrow">RESIDENTS</p>
+        <h1>Activate your account</h1>
+        <p className="auth-subtitle">Use the activation code from your zone office. You can also use a new code here to reset a forgotten password.</p>
+
+        <form onSubmit={handleActivate} noValidate>
+          <label className="auth-field">
+            <span>Phone number</span>
+            <div className="auth-input-wrap">
+              <Phone size={17} aria-hidden="true" />
+              <input type="tel" inputMode="tel" value={phone} onChange={event => setPhone(event.target.value)} required autoComplete="tel" placeholder="0803 123 4567" autoFocus />
+            </div>
+          </label>
+          <label className="auth-field">
+            <span>Activation code</span>
+            <div className="auth-input-wrap">
+              <Ticket size={17} aria-hidden="true" />
+              <input value={activationCode} onChange={event => setActivationCode(event.target.value.toUpperCase())} required autoComplete="one-time-code" autoCapitalize="characters" spellCheck="false" placeholder="XXXX-XXXX" maxLength={12} />
+            </div>
+          </label>
+          <PasswordField label="Choose a password" value={newPassword} onChange={setNewPassword} autoComplete="new-password" placeholder="At least 8 characters" />
+          <PasswordField label="Confirm password" value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" placeholder="Type it again" />
+          <p className="auth-hint">Use at least 8 characters with letters and numbers.</p>
+          <Notice>{message}</Notice>
+          <button className="auth-submit" type="submit" disabled={busy}>
+            {busy ? <><span className="auth-spinner small" aria-hidden="true" /> Activating…</> : 'Activate and sign in'}
+          </button>
+        </form>
+        <p className="auth-hint centered">No code yet? Your record must be approved first. Ask your zone office.</p>
+      </AuthShell>
+    );
+  }
+
   if (view === 'forgot') {
     return (
       <AuthShell>
@@ -468,23 +560,46 @@ export default function Auth({ children }) {
   }
 
   const isSecurity = loginMode === 'security';
+  const isResident = loginMode === 'resident';
+  const tabs = [
+    { id: 'resident', label: 'Resident', icon: Home },
+    { id: 'staff', label: 'Staff', icon: UserRound },
+    { id: 'security', label: 'Security', icon: ShieldCheck },
+  ];
 
   return (
     <AuthShell>
       <h1>Sign in</h1>
       <p className="auth-subtitle">Welcome back. Choose how you sign in.</p>
 
-      <div className="auth-tabs" role="tablist" aria-label="Sign-in type">
-        <button type="button" role="tab" aria-selected={!isSecurity} className={!isSecurity ? 'active' : ''} onClick={() => switchMode('staff')}>
-          <UserRound size={16} /> Staff
-        </button>
-        <button type="button" role="tab" aria-selected={isSecurity} className={isSecurity ? 'active' : ''} onClick={() => switchMode('security')}>
-          <ShieldCheck size={16} /> Gate security
-        </button>
+      <div className="auth-tabs three" role="tablist" aria-label="Sign-in type">
+        {tabs.map(({ id, label, icon: Icon }) => (
+          <button key={id} type="button" role="tab" aria-selected={loginMode === id} className={loginMode === id ? 'active' : ''} onClick={() => switchMode(id)}>
+            <Icon size={16} /> {label}
+          </button>
+        ))}
       </div>
 
       <form onSubmit={handleSignIn}>
-        {isSecurity ? (
+        {isResident ? (
+          <label className="auth-field">
+            <span>Phone number</span>
+            <div className="auth-input-wrap">
+              <Phone size={17} aria-hidden="true" />
+              <input
+                key="phone"
+                type="tel"
+                inputMode="tel"
+                value={phone}
+                onChange={event => setPhone(event.target.value)}
+                required
+                autoComplete="tel"
+                placeholder="0803 123 4567"
+                autoFocus
+              />
+            </div>
+          </label>
+        ) : isSecurity ? (
           <label className="auth-field">
             <span>Username</span>
             <div className="auth-input-wrap">
@@ -523,8 +638,11 @@ export default function Auth({ children }) {
 
         <PasswordField label="Password" value={password} onChange={setPassword} autoComplete="current-password" placeholder="Your password" />
 
-        {!isSecurity && (
+        {loginMode === 'staff' && (
           <button className="auth-link align-right" type="button" onClick={() => showView('forgot')}>Forgot password?</button>
+        )}
+        {isResident && (
+          <button className="auth-link align-right" type="button" onClick={() => showView('activate')}>Forgot password?</button>
         )}
 
         <Notice>{message}</Notice>
@@ -534,11 +652,20 @@ export default function Auth({ children }) {
         </button>
       </form>
 
-      <p className="auth-hint centered">
-        {isSecurity
-          ? 'Use the username and password given to you by the estate. Forgotten it? Ask your security chief or administrator.'
-          : 'Staff accounts are created by an estate administrator.'}
-      </p>
+      {isResident ? (
+        <div className="auth-activate">
+          <span>First time here?</span>
+          <button type="button" className="auth-secondary" onClick={() => showView('activate')}>
+            <Ticket size={16} /> Activate your account
+          </button>
+        </div>
+      ) : (
+        <p className="auth-hint centered">
+          {isSecurity
+            ? 'Use the username and password given to you by the estate. Forgotten it? Ask your security chief or administrator.'
+            : 'Staff accounts are created by an estate administrator.'}
+        </p>
+      )}
     </AuthShell>
   );
 }

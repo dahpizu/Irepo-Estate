@@ -215,3 +215,13 @@ tbody td:first-child{padding-left:21px}
   #printable-access-card{position:fixed;top:20mm;left:50%;transform:translateX(-50%);width:86mm;border:1px solid #999}
 }
 .load-error-banner{display:flex;align-items:center;gap:9px;margin:12px 24px 0;padding:11px 14px;border-radius:8px;background:#fff1f0;border:1px solid #f6c9c5;color:#9b2c2c;font-size:12px}
+.portal-box{margin-top:16px;padding:14px;border:1px solid #e1e7ef;border-radius:12px;background:#f8fafd;display:grid;gap:12px}
+.portal-box-head{display:flex;gap:10px;align-items:flex-start;color:#1d5bb8}
+.portal-box-head strong,.portal-box-head span{display:block}
+.portal-box-head strong{font-size:13px;color:#253246}
+.portal-box-head span{font-size:11px;color:#687588;margin-top:3px}
+.portal-activation{display:grid;gap:6px;text-align:center}
+.portal-activation>span{font-size:10px;font-weight:800;letter-spacing:1.5px;color:#1d5bb8}
+.portal-activation p{margin:0;font-size:11px;line-height:1.6;color:#4c5b70;text-align:left}
+.portal-warning{color:#b87820!important}
+@media print{.portal-box{display:none}}

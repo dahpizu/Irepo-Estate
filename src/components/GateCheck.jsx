@@ -78,13 +78,14 @@ export default function GateCheck({ officerName }) {
   }
 
   const allowed = result?.decision === 'allowed'
+  const isVisitor = result?.entry_type === 'visitor'
 
   return (
     <section className="panel data-panel">
       <div className="panel-heading">
         <div>
           <h2>Gate check</h2>
-          <p>Welcome, {officerName || 'Security Officer'}. Enter the code on the resident's card.</p>
+          <p>Welcome, {officerName || 'Security Officer'}. Enter the code from a resident's pass or a visitor's phone.</p>
         </div>
         <span className="count-pill">Security role</span>
       </div>
@@ -124,9 +125,18 @@ export default function GateCheck({ officerName }) {
         <div className={`gate-result ${allowed ? 'allowed' : 'denied'}`} role="status">
           {allowed ? <CheckCircle2 size={34} /> : <ShieldAlert size={34} />}
           <div>
-            <strong>{allowed ? 'ACCESS ALLOWED' : 'ACCESS DENIED'}</strong>
+            <strong>{isVisitor ? (allowed ? 'VISITOR ALLOWED' : 'VISITOR DENIED') : (allowed ? 'ACCESS ALLOWED' : 'ACCESS DENIED')}</strong>
             <span>{result.reason}</span>
-            {result.resident_name && (
+            {isVisitor && result.resident_name && (
+              <dl>
+                <dt>Visitor</dt><dd>{result.resident_name}</dd>
+                <dt>Visiting</dt><dd>{result.host_name}</dd>
+                <dt>Address</dt><dd>{result.property_address} ({result.property_code})</dd>
+                <dt>Zone</dt><dd>{result.zone_name}</dd>
+                {result.valid_until && <><dt>Valid until</dt><dd>{new Date(result.valid_until).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</dd></>}
+              </dl>
+            )}
+            {!isVisitor && result.resident_name && (
               <dl>
                 <dt>Name</dt><dd>{result.resident_name}</dd>
                 <dt>Role</dt><dd>{roleLabels[result.resident_role] || result.resident_role}</dd>

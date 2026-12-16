@@ -547,7 +547,7 @@ function App() {
 
       const { data, error } = await supabase
         .from('residents')
-        .select('id, zone_id, property_id, full_name, phone, resident_type, occupation, employment_status, skills_services, job_opportunities_opt_in, status, person_code, created_at')
+        .select('id, zone_id, property_id, full_name, phone, resident_type, occupation, employment_status, skills_services, job_opportunities_opt_in, status, person_code, profile_id, created_at')
         .order('created_at', { ascending: false })
 
       if (cancelled) return
@@ -623,7 +623,8 @@ function App() {
         jobOpportunitiesOptIn: item.job_opportunities_opt_in ?? false,
         status: statusLabels[item.status] || item.status,
         rawStatus: item.status,
-        personCode: item.person_code || ''
+        personCode: item.person_code || '',
+        hasPortalAccount: Boolean(item.profile_id)
       }))
 
       setResidents(liveResidents)
@@ -2169,7 +2170,7 @@ function App() {
 
           {page === 'Properties' && <section className="panel data-panel"><div className="panel-heading"><div><h2>Property register</h2><p>{filteredProperties.length} records found</p></div><span className="count-pill">4 zones</span></div><PropertyTable items={filteredProperties} onDelete={removeProperty} /></section>}
 
-          {page === 'Residents' && <section className="panel data-panel"><div className="panel-heading"><div><h2>People register</h2><p>{filteredResidents.length} residents, landlords and tenants</p></div></div><div className="table-scroll"><table><thead><tr><th>PERSON</th><th>PROPERTY</th><th>ZONE</th><th>ROLE</th><th>PHONE</th><th>STATUS</th>{canManageAccessCodes && <th>ACCESS</th>}</tr></thead><tbody>{filteredResidents.map(p => <tr key={p.id}><td><div className="person-cell"><div className="mini-avatar"><UserRound size={15} /></div><strong>{p.name}</strong></div></td><td className="code-cell">{p.property}</td><td>{p.zone}</td><td>{p.role}</td><td>{p.phone}</td><td><Status value={p.status} /></td>{canManageAccessCodes && <td>{p.rawStatus === 'approved' ? <button type="button" className="text-button" onClick={() => setAccessCodeResident(p)}><KeyRound size={13} /> Access code</button> : <span className="muted-cell">After approval</span>}</td>}</tr>)}</tbody></table>{filteredResidents.length === 0 && <Empty />}</div></section>}
+          {page === 'Residents' && <section className="panel data-panel"><div className="panel-heading"><div><h2>People register</h2><p>{filteredResidents.length} residents, landlords and tenants</p></div></div><div className="table-scroll"><table><thead><tr><th>PERSON</th><th>PROPERTY</th><th>ZONE</th><th>ROLE</th><th>PHONE</th><th>STATUS</th>{canManageAccessCodes && <th>ACCESS</th>}</tr></thead><tbody>{filteredResidents.map(p => <tr key={p.id}><td><div className="person-cell"><div className="mini-avatar"><UserRound size={15} /></div><strong>{p.name}</strong></div></td><td className="code-cell">{p.property}</td><td>{p.zone}</td><td>{p.role}</td><td>{p.phone}</td><td><Status value={p.status} /></td>{canManageAccessCodes && <td>{p.rawStatus === 'approved' ? <button type="button" className="text-button" onClick={() => setAccessCodeResident(p)}><KeyRound size={13} /> Access &amp; portal</button> : <span className="muted-cell">After approval</span>}</td>}</tr>)}</tbody></table>{filteredResidents.length === 0 && <Empty />}</div></section>}
 
           {page === 'Households' && <section className="panel data-panel">
             <div className="panel-heading">

@@ -23,6 +23,14 @@ Built with React 19 + Vite, backed by Supabase (Postgres, Auth, Edge Functions).
 | Read gate logs | ✅ all | ✅ own zone | ❌ | own checks (chief: all) |
 | Change own role, zone or account status | ❌ | ❌ | ❌ | ❌ |
 
+**Residents, tenants and landlords** (role `resident`) use the resident portal, not the
+estate app. They sign in with phone number + password after an admin gives them an
+activation code (Residents → Access & portal). In the portal they see their gate pass
+(QR), their household and vehicles, and create visitor codes (single or multiple entry,
+up to 7 days, 10 per day). Landlords also see every unit in their buildings and the
+names of the people living there. Residents never read census tables directly; the
+portal reads only through `my_portal()`.
+
 - Gate log entries are written only by the code-check function, so nobody can add a fake entry.
 - A resident who stops being approved loses their access code automatically.
 - There is no public sign-up. Staff accounts are created by admins; accounts with
@@ -87,6 +95,16 @@ schema. Refresh it after schema changes with:
 /usr/local/opt/libpq/bin/pg_dump --schema-only --schema=public --schema=private \
   --no-owner --no-privileges "<session pooler URI without password>" > supabase/schema_snapshot.sql
 ```
+
+## Edge functions
+
+| Function | JWT verification | Purpose |
+| --- | --- | --- |
+| `create-staff-account` | on | Invite admin / census staff by email |
+| `create-security-account` | on | Create a username-based security login |
+| `security-login` | off | Username + password login for security (rate limited) |
+| `complete-security-password-change` | on | Forced first-login password change |
+| `activate-resident-account` | off | Phone + activation code → resident login (rate limited) |
 
 ## Gate access codes
 
