@@ -407,10 +407,10 @@ export default function Auth({ children }) {
             </div>
           </label>
           <label className="auth-field">
-            <span>Activation code</span>
+            <span>6-digit activation code</span>
             <div className="auth-input-wrap">
               <Ticket size={17} aria-hidden="true" />
-              <input value={activationCode} onChange={event => setActivationCode(event.target.value.toUpperCase())} required autoComplete="one-time-code" autoCapitalize="characters" spellCheck="false" placeholder="XXXX-XXXX" maxLength={12} />
+              <input value={activationCode} onChange={event => setActivationCode(event.target.value.replace(/\D/g, '').slice(0, 6))} required inputMode="numeric" pattern="[0-9]{6}" autoComplete="one-time-code" spellCheck="false" placeholder="6-digit code" maxLength={6} />
             </div>
           </label>
           <PasswordField label="Choose a password" value={newPassword} onChange={setNewPassword} autoComplete="new-password" placeholder="At least 8 characters" />

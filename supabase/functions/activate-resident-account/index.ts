@@ -65,7 +65,7 @@ Deno.serve(async (req) => {
   const password = String(input.password ?? "");
 
   if (!phone) return json({ error: "Enter a valid Nigerian phone number, e.g. 0803 123 4567." }, 400);
-  if (!/^[A-Za-z0-9-\s]{8,12}$/.test(code)) return json({ error: INVALID }, 400);
+  if (!/^[A-Za-z0-9-\s]{6,12}$/.test(code)) return json({ error: INVALID }, 400);
   if (password.length < 8 || password.length > 128 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
     return json({ error: "Use a password of at least 8 characters with letters and numbers." }, 400);
   }

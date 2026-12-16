@@ -153,11 +153,10 @@ export default function AccessCodeModal({ resident, onClose, notify }) {
                 <span>Activation code</span>
                 <div className="access-code-value">{activation.code}</div>
                 <p>
-                  Give this to {resident.name} in person. On the sign-in page they choose <strong>Resident → Activate your account</strong> and enter
+                  Give this to {resident.name} in person. On the sign-in page they tap <strong>Activate your account</strong> and enter
                   {activation.phone ? <> their phone <strong>{formatPhone(activation.phone)}</strong></> : ' their phone number'}, this code and a new password.
                   Expires {new Date(activation.expiresAt).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}. It is shown only once.
                 </p>
-                {!activation.phone && <p className="portal-warning">No phone number is on record, so any phone number can be used with this code.</p>}
               </div>
             ) : (
               <button type="button" className="button button-secondary" disabled={busy} onClick={issueActivation}>
