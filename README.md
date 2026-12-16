@@ -23,6 +23,14 @@ Built with React 19 + Vite, backed by Supabase (Postgres, Auth, Edge Functions).
 | Read gate logs | ✅ all | ✅ own zone | ❌ | own checks (chief: all) |
 | Change own role, zone or account status | ❌ | ❌ | ❌ | ❌ |
 
+**One sign-in for everyone.** There is a single login page: phone number + password.
+The app looks up whose number it is and opens the right place: the admin dashboard,
+the census tools, the security gate check, or the resident/landlord portal. Each
+phone number belongs to one active account. Admins create staff and security accounts
+with a phone number and a temporary password; the person chooses their own password
+at first sign-in. A forgotten staff password is reset by an admin (Staff → Reset
+password), and a resident gets a new activation code from the zone office.
+
 **Residents, tenants and landlords** (role `resident`) use the resident portal, not the
 estate app. They sign in with phone number + password after an admin gives them an
 activation code (Residents → Access & portal). In the portal they see their gate pass
@@ -55,8 +63,9 @@ Other scripts: `npm run build`, `npm run preview`, `npm run lint`.
 ### Demo logins for testing
 
 `SUPABASE_SERVICE_ROLE_KEY=<key> npm run demo:create` creates one login per staff
-role (central admin, Zone A admin, Zone A census officer, security officer,
-security chief) with a shared random password, and a demo census campaign so the
+role with a shared random password: central admin `07000000001`, Zone A admin
+`07000000002`, Zone A census officer `07000000003`, security officer `07000000004`,
+security chief `07000000005`. It also creates a demo census campaign so the
 census officer can see Zone A. `npm run demo:disable` blocks them again.
 
 ## Project layout
@@ -72,18 +81,23 @@ supabase/
   config.toml              local config and edge function settings
   migrations/              SQL migrations
   functions/
-    create-staff-account/              invite an admin/staff account by email
-    create-security-account/           create a username-based security login
-    security-login/                    username + password login for security officers (rate limited)
-    complete-security-password-change/ forced first-login password change
-    _shared/rate-limit.ts              shared rate limiting helper
+    phone-login/                       phone + password sign-in for everyone (rate limited)
+    create-staff-account/              create a zone admin / census officer account
+    create-security-account/           create a security officer account
+    reset-staff-password/              admin gives staff a new temporary password
+    complete-security-password-change/ first-sign-in password change (any role)
+    activate-resident-account/         resident activation with a zone-office code
+    security-login/                    legacy username login, no longer used
+    _shared/                           rate limiting and account helpers
 ```
 
 ## Deploying backend changes
 
+Migrations are applied by pasting each new file from `supabase/migrations/` into the
+Supabase SQL Editor, in filename order. Edge functions deploy without Docker:
+
 ```
-supabase db push                      # apply migrations
-supabase functions deploy <name>      # deploy an edge function
+supabase functions deploy --project-ref <project-ref> --use-api
 ```
 
 `supabase/schema_snapshot.sql` is a schema-only dump of the live database
@@ -100,10 +114,12 @@ schema. Refresh it after schema changes with:
 
 | Function | JWT verification | Purpose |
 | --- | --- | --- |
-| `create-staff-account` | on | Invite admin / census staff by email |
-| `create-security-account` | on | Create a username-based security login |
-| `security-login` | off | Username + password login for security (rate limited) |
-| `complete-security-password-change` | on | Forced first-login password change |
+| `phone-login` | off | Phone + password sign-in for every role (rate limited) |
+| `create-staff-account` | on | Create a zone admin / census officer with a temporary password |
+| `create-security-account` | on | Create a security officer with a temporary password |
+| `reset-staff-password` | on | Admin sets a new temporary password for staff in their scope |
+| `complete-security-password-change` | on | First-sign-in password change (any role) |
+| `security-login` | off | Legacy username login; unused, can be deleted |
 | `activate-resident-account` | off | Phone + activation code → resident login (rate limited) |
 
 ## Gate access codes

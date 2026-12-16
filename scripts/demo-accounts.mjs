@@ -18,11 +18,11 @@ import { createClient } from '@supabase/supabase-js'
 const DEMO_CAMPAIGN = 'Demo census campaign'
 
 const accounts = [
-  { key: 'central', label: 'Central admin', email: 'demo.central@irepo-demo.invalid', role: 'central_admin', zone: null },
-  { key: 'zone', label: 'Zone A admin', email: 'demo.zoneadmin@irepo-demo.invalid', role: 'zone_admin', zone: 'A' },
-  { key: 'census', label: 'Census officer (Zone A)', email: 'demo.census@irepo-demo.invalid', role: 'census_officer', zone: 'A' },
-  { key: 'security', label: 'Security officer', username: 'DEMOSECURITY', role: 'security_officer', rank: 'officer' },
-  { key: 'chief', label: 'Security chief', username: 'DEMOCHIEF', role: 'security_officer', rank: 'chief' }
+  { key: 'central', label: 'Central admin', email: 'demo.central@irepo-demo.invalid', phone: '07000000001', role: 'central_admin', zone: null },
+  { key: 'zone', label: 'Zone A admin', email: 'demo.zoneadmin@irepo-demo.invalid', phone: '07000000002', role: 'zone_admin', zone: 'A' },
+  { key: 'census', label: 'Census officer (Zone A)', email: 'demo.census@irepo-demo.invalid', phone: '07000000003', role: 'census_officer', zone: 'A' },
+  { key: 'security', label: 'Security officer', username: 'DEMOSECURITY', phone: '07000000004', role: 'security_officer', rank: 'officer' },
+  { key: 'chief', label: 'Security chief', username: 'DEMOCHIEF', phone: '07000000005', role: 'security_officer', rank: 'chief' }
 ]
 
 function readEnvFile() {
@@ -156,6 +156,7 @@ async function createAll() {
         full_name: `Demo ${account.label}`,
         role: account.role,
         zone_id: await zoneIdFor(account.zone),
+        phone: '234' + account.phone.slice(1),
         active: true,
         username: isSecurity ? account.username : null,
         security_rank: isSecurity ? account.rank : null,
@@ -194,13 +195,10 @@ async function createAll() {
   if (assignError) throw new Error(`Assigning demo census officer: ${assignError.message}`)
   await central.auth.signOut()
 
-  console.log('\nDemo accounts ready. All use the same password:\n')
+  console.log('\nDemo accounts ready. Sign in with the phone number; all use the same password:\n')
   console.log(`  Password: ${password}\n`)
   for (const account of accounts) {
-    const login = account.email
-      ? `Email login     ${account.email}`
-      : `Security login  ${account.username}`
-    console.log(`  ${account.label.padEnd(26)} ${login}`)
+    console.log(`  ${account.label.padEnd(26)} ${account.phone}`)
   }
   console.log('\nDisable them when you are done: node scripts/demo-accounts.mjs disable\n')
 }

@@ -402,3 +402,33 @@
   cursor: pointer;
 }
 .auth-secondary:hover { background: #e6effb; }
+
+.auth-help-list {
+  display: grid;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.auth-help-list > div {
+  border: 1px solid #e3e8f0;
+  border-radius: 12px;
+  padding: 16px;
+  background: #f8fafd;
+}
+
+.auth-help-list strong {
+  display: block;
+  font-size: 14px;
+  color: #17243a;
+}
+
+.auth-help-list p {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #5b6a80;
+}
+
+.auth-help-list .auth-secondary {
+  margin-top: 12px;
+}

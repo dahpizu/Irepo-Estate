@@ -97,6 +97,9 @@ Deno.serve(async (req) => {
     p_code: code,
     p_phone: phone,
   });
+  if (checkError && /PHONE_IN_USE/.test(checkError.message)) {
+    return json({ error: "This phone number is already used by a staff account. Ask the estate office for help." }, 409);
+  }
   if (checkError || !check?.[0]) {
     if (checkError && !/INVALID_(CODE|PHONE)/.test(checkError.message)) {
       console.error("Activation check failed:", checkError.message);

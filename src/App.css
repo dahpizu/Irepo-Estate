@@ -225,3 +225,6 @@ tbody td:first-child{padding-left:21px}
 .portal-activation p{margin:0;font-size:11px;line-height:1.6;color:#4c5b70;text-align:left}
 .portal-warning{color:#b87820!important}
 @media print{.portal-box{display:none}}
+.staff-actions{display:flex;gap:6px;flex-wrap:wrap}
+.staff-actions .button{height:30px;padding:0 10px}
+.muted-text{color:#8a96a8;font-size:11px}

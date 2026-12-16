@@ -9,6 +9,7 @@ import {
 import './App.css'
 import { supabase } from './lib/supabase'
 import { useProfile } from './lib/profile'
+import { formatPhone, normalizePhone } from './lib/phone'
 import { Empty, PropertyTable, Status } from './components/RecordDisplay'
 
 // Only central admins open this page, so load it on demand.
@@ -81,6 +82,8 @@ function App() {
   const [modal, setModal] = useState('')
   const [notice, setNotice] = useState('')
   const [securityCredentials, setSecurityCredentials] = useState(null)
+  const [phoneEdit, setPhoneEdit] = useState(null)
+  const [staffActionBusy, setStaffActionBusy] = useState('')
   const [accessCodeResident, setAccessCodeResident] = useState(null)
   const [form, setForm] = useState({})
   const [, setCloudPropertiesLoaded] = useState(false)
@@ -298,8 +301,9 @@ function App() {
         zone: profile.role === 'security_officer'
           ? 'Estate-wide'
           : (zoneNames.get(profile.zone_id) || 'Unassigned'),
-        phone: profile.phone || '',
+        phone: profile.phone ? formatPhone(profile.phone) : '',
         status: profile.active ? 'Active' : 'Inactive',
+        hasAccount: true,
         createdAt: profile.created_at
       }))
 
@@ -1031,6 +1035,54 @@ function App() {
     window.setTimeout(() => setNotice(''), 3500)
   }
 
+  async function functionErrorMessage(error, fallback) {
+    try {
+      const body = await error.context?.json()
+      if (body?.error) return body.error
+    } catch {
+      // No JSON body; use the fallback.
+    }
+    return error?.message || fallback
+  }
+
+  async function savePhoneEdit(event) {
+    event.preventDefault()
+    const phone = normalizePhone(phoneEdit?.phone)
+    if (!phone) return notify('Enter a valid Nigerian phone number.')
+    setStaffActionBusy(phoneEdit.id)
+    const { error } = await supabase.rpc('set_account_phone', {
+      p_profile_id: phoneEdit.id,
+      p_phone: phone
+    })
+    setStaffActionBusy('')
+    if (error) {
+      const message = /PHONE_IN_USE|duplicate|unique/i.test(error.message)
+        ? 'That phone number already belongs to another account.'
+        : error.message
+      return notify(`Phone not saved: ${message}`)
+    }
+    setStaff(old => old.map(item => item.id === phoneEdit.id ? { ...item, phone: formatPhone(phone) } : item))
+    setPhoneEdit(null)
+    notify('Phone number saved. They now sign in with it.')
+  }
+
+  async function resetStaffPassword(member) {
+    if (!window.confirm(`Give ${member.name} a new temporary password? Their current password will stop working.`)) return
+    setStaffActionBusy(member.id)
+    const { data, error } = await supabase.functions.invoke('reset-staff-password', {
+      body: { profile_id: member.id }
+    })
+    setStaffActionBusy('')
+    if (error) return notify(`Password not reset: ${await functionErrorMessage(error, 'Request failed.')}`)
+    if (!data?.temporary_password) return notify(data?.error || 'No temporary password was returned.')
+    setSecurityCredentials({
+      title: 'Password reset',
+      phone: data.phone,
+      temporaryPassword: data.temporary_password,
+      fullName: data.full_name || member.name
+    })
+  }
+
   async function handleSignOut() {
     if (!supabase) {
       notify('Supabase is not configured.')
@@ -1626,10 +1678,14 @@ function App() {
 
       if (form.staffType === 'security_account') {
         if (selectedRole !== 'security_officer') {
-          return notify('Choose Security Officer to create a username-based security account.')
+          return notify('Choose Security Officer to create a security account.')
         }
 
         const rank = form.securityRank || 'officer'
+
+        if (!normalizePhone(form.phone)) {
+          return notify('Enter a valid phone number. Security officers sign in with their phone number.')
+        }
 
         if (rank === 'chief' && currentRole !== 'central_admin') {
           return notify('Only the Central Admin can create the Chief Security Officer account.')
@@ -1670,12 +1726,14 @@ function App() {
             ? 'Chief Security Officer'
             : 'Security Officer',
           zone: 'Estate-wide',
-          phone: securityStaff.phone || '',
-          status: securityStaff.active ? 'Active' : 'Inactive'
+          phone: formatPhone(securityStaff.phone),
+          status: securityStaff.active ? 'Active' : 'Inactive',
+          hasAccount: true
         }, ...old.filter(item => item.id !== securityStaff.id)])
 
         setSecurityCredentials({
-          username: securityStaff.username,
+          title: 'Security account created',
+          phone: securityStaff.phone,
           temporaryPassword: result.temporary_password,
           fullName: securityStaff.full_name
         })
@@ -1733,8 +1791,8 @@ function App() {
         return
       }
 
-      if (!form.email?.trim()) {
-        return notify('Enter an email address for the staff account invitation.')
+      if (!normalizePhone(form.phone)) {
+        return notify('Enter a valid phone number. Staff sign in with their phone number.')
       }
 
       const { data: result, error } = await supabase.functions.invoke(
@@ -1742,8 +1800,8 @@ function App() {
         {
           body: {
             full_name: form.name.trim(),
-            email: form.email.trim().toLowerCase(),
-            phone: form.phone?.trim() || '',
+            email: form.email?.trim().toLowerCase() || '',
+            phone: form.phone.trim(),
             role: selectedRole,
             zone_name: selectedZone
           }
@@ -1751,7 +1809,7 @@ function App() {
       )
 
       if (error) {
-        let message = error.message || 'The staff invitation failed.'
+        let message = error.message || 'The staff account could not be created.'
         try {
           const responseBody = await error.context?.json()
           if (responseBody?.error) message = responseBody.error
@@ -1776,13 +1834,22 @@ function App() {
         name: result.staff.full_name,
         role: roleLabels[result.staff.role] || result.staff.role,
         zone: result.staff.zone_name,
-        phone: result.staff.phone || '',
-        status: result.staff.active ? 'Active' : 'Inactive'
+        phone: formatPhone(result.staff.phone),
+        status: result.staff.active ? 'Active' : 'Inactive',
+        hasAccount: true
       }, ...old.filter(item => item.id !== result.staff.id)])
 
+      if (result.temporary_password) {
+        setSecurityCredentials({
+          title: 'Staff account created',
+          phone: result.staff.phone,
+          temporaryPassword: result.temporary_password,
+          fullName: result.staff.full_name
+        })
+      }
       setModal('')
       setForm({})
-      notify('Staff profile saved and invitation sent.')
+      notify('Staff account created. Share the temporary password with them directly.')
       return
     }
 
@@ -2223,7 +2290,7 @@ function App() {
                 {zones.map(item => <option key={item}>{item}</option>)}
               </select>
             </label>
-          </div><div className="table-scroll"><table><thead><tr><th>STAFF MEMBER</th><th>ROLE</th><th>ZONE</th><th>PHONE</th><th>STATUS</th></tr></thead><tbody>{filteredStaff.map(s => <tr key={s.id}><td><div className="person-cell"><div className="mini-avatar"><ShieldCheck size={15} /></div><strong>{s.name}</strong></div></td><td>{s.role}</td><td>{s.zone}</td><td>{s.phone}</td><td><Status value={s.status} /></td></tr>)}</tbody></table>{filteredStaff.length === 0 && <Empty />}</div><div className="role-notice"><ShieldCheck size={17} /><span><strong>Role structure:</strong> Staff accounts are loaded from Supabase. Zone Admins can create Census Officer and Security Officer accounts only within their own zone; Central Admins can also create Zone Admin accounts.</span></div></section>}
+          </div><div className="table-scroll"><table><thead><tr><th>STAFF MEMBER</th><th>ROLE</th><th>ZONE</th><th>PHONE</th><th>STATUS</th><th>SIGN-IN</th></tr></thead><tbody>{filteredStaff.map(s => <tr key={s.id}><td><div className="person-cell"><div className="mini-avatar"><ShieldCheck size={15} /></div><strong>{s.name}</strong></div></td><td>{s.role}</td><td>{s.zone}</td><td>{s.phone || (s.hasAccount ? <span className="muted-text">No phone yet</span> : '')}</td><td><Status value={s.status} /></td><td>{s.hasAccount ? <div className="staff-actions"><button type="button" className="button button-secondary" onClick={() => setPhoneEdit({ id: s.id, name: s.name, phone: s.phone })}>{s.phone ? 'Change phone' : 'Set phone'}</button><button type="button" className="button button-secondary" disabled={!s.phone || staffActionBusy === s.id} title={s.phone ? '' : 'Set a phone number first'} onClick={() => resetStaffPassword(s)}>{staffActionBusy === s.id ? 'Resetting…' : 'Reset password'}</button></div> : <span className="muted-text">Record only</span>}</td></tr>)}</tbody></table>{filteredStaff.length === 0 && <Empty />}</div><div className="role-notice"><ShieldCheck size={17} /><span><strong>Role structure:</strong> Everyone signs in with their phone number. Zone Admins manage Census Officer and Security Officer accounts in their own zone; Central Admins can also create Zone Admin accounts. Use Reset password when someone forgets theirs.</span></div></section>}
 
           {page === 'Approvals' && <section className="panel data-panel">
             <div className="panel-heading">
@@ -2380,29 +2447,49 @@ function App() {
 
       {accessCodeResident && <Suspense fallback={null}><AccessCodeModal resident={accessCodeResident} onClose={() => setAccessCodeResident(null)} notify={notify} /></Suspense>}
 
+      {phoneEdit && <div className="modal-backdrop" role="presentation">
+        <form className="modal" role="dialog" aria-modal="true" aria-labelledby="phone-edit-title" onSubmit={savePhoneEdit}>
+          <div className="modal-heading">
+            <div>
+              <span className="eyebrow">SIGN-IN PHONE</span>
+              <h2 id="phone-edit-title">{phoneEdit.name}</h2>
+              <p>This is the number they type on the login page. Each number can belong to one account only.</p>
+            </div>
+            <button type="button" className="icon-button" onClick={() => setPhoneEdit(null)} aria-label="Close"><X size={19} /></button>
+          </div>
+          <label>Phone number *
+            <input required autoFocus type="tel" inputMode="tel" placeholder="e.g. 0803 123 4567" value={phoneEdit.phone || ''} onChange={e => setPhoneEdit({ ...phoneEdit, phone: e.target.value })} />
+          </label>
+          <div className="modal-actions">
+            <button type="button" className="button button-secondary" onClick={() => setPhoneEdit(null)}>Cancel</button>
+            <button type="submit" className="button button-primary" disabled={staffActionBusy === phoneEdit.id}>{staffActionBusy === phoneEdit.id ? 'Saving…' : 'Save phone'}</button>
+          </div>
+        </form>
+      </div>}
+
       {securityCredentials && <div className="modal-backdrop" role="presentation">
         <section className="modal" role="dialog" aria-modal="true" aria-labelledby="security-credentials-title">
           <div className="modal-heading">
             <div>
-              <span className="eyebrow">SECURITY ACCOUNT CREATED</span>
-              <h2 id="security-credentials-title">Temporary login credentials</h2>
+              <span className="eyebrow">{(securityCredentials.title || 'Account ready').toUpperCase()}</span>
+              <h2 id="security-credentials-title">Temporary sign-in details</h2>
               <p>Give these details directly to {securityCredentials.fullName}. The temporary password will not be shown again after this dialog is closed.</p>
             </div>
             <button type="button" className="icon-button" onClick={() => setSecurityCredentials(null)} aria-label="Close credentials"><X size={19} /></button>
           </div>
-          <label>Username
-            <input readOnly value={securityCredentials.username} />
+          <label>Phone number (used to sign in)
+            <input readOnly value={formatPhone(securityCredentials.phone)} />
           </label>
           <label>Temporary password
             <input readOnly value={securityCredentials.temporaryPassword} />
           </label>
-          <div className="modal-note"><AlertCircle size={15} /> The officer must set a new password of at least 12 characters, including uppercase, lowercase, and a number, before accessing the system.</div>
+          <div className="modal-note"><AlertCircle size={15} /> They sign in on the normal login page with this phone number and the temporary password, then choose their own password (at least 12 characters with uppercase, lowercase and a number).</div>
           <div className="modal-actions">
             <button
               type="button"
               className="button button-secondary"
               onClick={() => {
-                const credentials = `Username: ${securityCredentials.username}\nTemporary password: ${securityCredentials.temporaryPassword}`
+                const credentials = `Phone: ${formatPhone(securityCredentials.phone)}\nTemporary password: ${securityCredentials.temporaryPassword}`
                 const copyFallback = () => {
                   const area = document.createElement('textarea')
                   area.value = credentials
@@ -2425,7 +2512,7 @@ function App() {
                   if (copied) {
                     notify('Credentials copied. Share them securely.')
                   } else {
-                    notify('Copy failed. Select the username and password fields and copy them separately.')
+                    notify('Copy failed. Select the phone and password fields and copy them separately.')
                   }
                 }
 
@@ -2560,12 +2647,12 @@ function App() {
               })}
             >
               <option value="record_only">Staff record only (no login)</option>
-              <option value="account">Staff account (email invitation)</option>
-              <option value="security_account">Security account (generated username + temporary password)</option>
+              <option value="account">Staff account (signs in with phone number)</option>
+              <option value="security_account">Security account (signs in with phone number)</option>
             </select>
           </label>
-          {form.staffType === 'account' && <label>Email address *
-            <input required type="email" autoComplete="email" placeholder="staff@example.com" value={form.email || ''} onChange={e => setForm({ ...form, email: e.target.value })} />
+{form.staffType === 'account' && <label>Email address (optional)
+            <input type="email" autoComplete="email" placeholder="staff@example.com" value={form.email || ''} onChange={e => setForm({ ...form, email: e.target.value })} />
           </label>}
           {form.staffType === 'security_account' && <>
             <label>Security rank *
@@ -2577,10 +2664,10 @@ function App() {
                 {currentRole === 'central_admin' && <option value="chief">Chief Security Officer</option>}
               </select>
             </label>
-            <small>The username (IREPOSEC001, IREPOSEC002, etc.) and temporary password are generated automatically. The account is estate-wide, with no census-zone assignment.</small>
+            <small>A temporary password is generated. The officer signs in with their phone number and works estate-wide, with no census-zone assignment.</small>
           </>}
           <label>Staff role<select value={form.role || 'Census Officer'} onChange={e => setForm({ ...form, role: e.target.value })} disabled={form.staffType === 'security_account' || !['central_admin', 'zone_admin'].includes(currentRole)}>{(currentRole === 'central_admin' ? ['Zone Admin', 'Census Officer', 'Security Officer'] : ['Census Officer', 'Security Officer']).map(t => <option key={t}>{t}</option>)}</select></label>
-          <label>Phone number<input placeholder="Staff contact number" value={form.phone || ''} onChange={e => setForm({ ...form, phone: e.target.value })} /></label>
+          <label>{['account', 'security_account'].includes(form.staffType) ? 'Phone number * (used to sign in)' : 'Phone number'}<input required={['account', 'security_account'].includes(form.staffType)} type="tel" inputMode="tel" placeholder="e.g. 0803 123 4567" value={form.phone || ''} onChange={e => setForm({ ...form, phone: e.target.value })} /></label>
         </>}
         {!(modal === 'Staff member' && currentRole === 'zone_admin') &&
           !(['Resident', 'Landlord / Tenant', 'Household'].includes(modal) &&
@@ -2596,7 +2683,7 @@ function App() {
             ).map(name => <option key={name} value={name}>{name}</option>)}
           </select></label>
         )}
-        <div className="modal-note"><AlertCircle size={15} /> {modal === 'Staff member' ? (form.staffType === 'account' ? 'A login account will be created and an invitation sent to the email address provided.' : form.staffType === 'security_account' ? 'A security login is created without an email invitation. The officer must change the temporary password at first sign-in.' : 'This saves a staff directory entry only. No email or login account is required, and it does not grant access to the system.') : 'Check the save confirmation to see whether this record was saved to Supabase or only to this browser.'}</div>
+        <div className="modal-note"><AlertCircle size={15} /> {modal === 'Staff member' ? (form.staffType === 'account' ? 'A login is created with a temporary password. They sign in with their phone number.' : form.staffType === 'security_account' ? 'A security login is created without an email invitation. The officer must change the temporary password at first sign-in.' : 'This saves a staff directory entry only. No email or login account is required, and it does not grant access to the system.') : 'Check the save confirmation to see whether this record was saved to Supabase or only to this browser.'}</div>
         <div className="modal-actions"><button type="button" className="button button-secondary" onClick={() => setModal('')}>Cancel</button><button type="submit" className="button button-primary"><Plus size={16} /> Save record</button></div>
       </form></div>}
     </div>

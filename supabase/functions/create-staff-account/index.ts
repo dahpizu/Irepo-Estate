@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { normalizePhone, temporaryPassword } from "../_shared/accounts.ts";
 import { checkAndRecordRateLimit, rateLimitedResponse } from "../_shared/rate-limit.ts";
 
 const corsHeaders = {
@@ -91,8 +92,8 @@ Deno.serve(async (req) => {
     }
 
     const fullName = input.full_name?.trim();
-    const email = input.email?.trim().toLowerCase();
-    const phone = input.phone?.trim() || null;
+    const email = input.email?.trim().toLowerCase() || null;
+    const phone = normalizePhone(input.phone);
     const role = input.role;
     const zoneName = input.zone_name?.trim();
 
@@ -101,21 +102,20 @@ Deno.serve(async (req) => {
     }
 
     if (
-      !email ||
-      email.length > 254 ||
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+      email &&
+      (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
     ) {
-      return json({ error: "Enter a valid staff email address." }, 400);
+      return json({ error: "Enter a valid email address, or leave it empty." }, 400);
     }
 
-    if (phone && phone.length > 40) {
-      return json({ error: "The phone number is too long." }, 400);
+    if (!phone) {
+      return json({ error: "Enter the staff member's phone number, e.g. 0803 123 4567. They sign in with it." }, 400);
     }
 
+    // Security officers are created with create-security-account.
     const allowedRoles = [
       "zone_admin",
       "census_officer",
-      "security_officer",
     ];
 
     if (!role || !allowedRoles.includes(role)) {
@@ -160,15 +160,37 @@ Deno.serve(async (req) => {
       return rateLimitedResponse(rate.retryAfterSeconds, corsHeaders);
     }
 
-    // Send a Supabase invitation instead of accepting a password from the browser.
+    const { data: phoneOwner, error: phoneLookupError } = await adminClient
+      .from("profiles")
+      .select("id")
+      .eq("phone", phone)
+      .eq("active", true)
+      .maybeSingle();
+
+    if (phoneLookupError) {
+      console.error("Staff phone lookup failed:", phoneLookupError.message);
+      return json({ error: "The phone number could not be checked." }, 500);
+    }
+    if (phoneOwner) {
+      return json({ error: "That phone number already belongs to another account." }, 409);
+    }
+
+    // No email invitation: the admin hands over a temporary password and the
+    // staff member chooses their own at first sign-in (phone + password).
+    const temporary = temporaryPassword();
     const { data: invited, error: inviteError } =
-      await adminClient.auth.admin.inviteUserByEmail(email, {
-        data: { full_name: fullName },
+      await adminClient.auth.admin.createUser({
+        email: email || `${phone}@staff.irepo.invalid`,
+        password: temporary,
+        email_confirm: true,
+        user_metadata: { full_name: fullName },
       });
 
     if (inviteError || !invited.user) {
       return json({
-        error: inviteError?.message || "The staff invitation could not be created.",
+        error: /already/i.test(inviteError?.message || "")
+          ? "That email address already belongs to another account."
+          : "The staff account could not be created.",
       }, 400);
     }
 
@@ -179,6 +201,7 @@ Deno.serve(async (req) => {
         phone,
         role,
         zone_id: zoneRow.id,
+        must_change_password: true,
         active: true,
       })
       .eq("id", invited.user.id)
@@ -204,7 +227,7 @@ Deno.serve(async (req) => {
     }
 
     return json({
-      message: "Staff invitation sent and profile saved.",
+      message: "Staff account created. Give the temporary password to the staff member; it will not be shown again.",
       staff: {
         id: invited.user.id,
         full_name: fullName,
@@ -215,6 +238,7 @@ Deno.serve(async (req) => {
         zone_name: zoneRow.name,
         active: true,
       },
+      temporary_password: temporary,
     }, 201);
   } catch (error) {
     console.error("Unexpected staff function error:", error);

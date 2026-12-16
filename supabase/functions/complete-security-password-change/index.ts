@@ -80,7 +80,6 @@ Deno.serve(async (req) => {
       profileError ||
       !profile ||
       profile.active !== true ||
-      profile.role !== "security_officer" ||
       profile.must_change_password !== true
     ) {
       return json({

@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { normalizePhone, temporaryPassword } from "../_shared/accounts.ts";
 import { checkAndRecordRateLimit, rateLimitedResponse } from "../_shared/rate-limit.ts";
 
 const corsHeaders = {
@@ -85,15 +86,30 @@ Deno.serve(async (req) => {
     }
 
     const fullName = input.full_name?.trim();
-    const phone = input.phone?.trim() || null;
+    const phone = normalizePhone(input.phone);
     const rank = input.security_rank;
 
     if (!fullName || fullName.length > 120) {
       return json({ error: "Enter a valid staff name." }, 400);
     }
 
-    if (phone && phone.length > 40) {
-      return json({ error: "The phone number is too long." }, 400);
+    if (!phone) {
+      return json({ error: "Enter the officer's phone number, e.g. 0803 123 4567. They sign in with it." }, 400);
+    }
+
+    const { data: phoneOwner, error: phoneLookupError } = await adminClient
+      .from("profiles")
+      .select("id")
+      .eq("phone", phone)
+      .eq("active", true)
+      .maybeSingle();
+
+    if (phoneLookupError) {
+      console.error("Security phone lookup failed:", phoneLookupError.message);
+      return json({ error: "The phone number could not be checked." }, 500);
+    }
+    if (phoneOwner) {
+      return json({ error: "That phone number already belongs to another account." }, 409);
     }
 
     if (!["officer", "chief"].includes(rank || "")) {
@@ -147,35 +163,13 @@ Deno.serve(async (req) => {
 
     // The synthetic email is internal to Supabase Auth and is never returned.
     const internalEmail = `${username!.toLowerCase()}@security.irepo.invalid`;
-    // Short, random temporary password; the officer must replace it at first login.
-    const upperChars = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-    const lowerChars = "abcdefghijkmnopqrstuvwxyz";
-    const digitChars = "23456789";
-    const allChars = upperChars + lowerChars + digitChars;
-    const randomBytes = crypto.getRandomValues(new Uint8Array(6));
-
-    const passwordChars = [
-      upperChars[randomBytes[0] % upperChars.length],
-      lowerChars[randomBytes[1] % lowerChars.length],
-      digitChars[randomBytes[2] % digitChars.length],
-      allChars[randomBytes[3] % allChars.length],
-      allChars[randomBytes[4] % allChars.length],
-      allChars[randomBytes[5] % allChars.length],
-    ];
-
-    for (let i = passwordChars.length - 1; i > 0; i--) {
-      const randomIndex =
-        crypto.getRandomValues(new Uint8Array(1))[0] % (i + 1);
-      [passwordChars[i], passwordChars[randomIndex]] =
-        [passwordChars[randomIndex], passwordChars[i]];
-    }
-
-    const temporaryPassword = passwordChars.join("");
+    // Random temporary password; the officer must replace it at first sign-in.
+    const temporary = temporaryPassword();
 
     const { data: created, error: createError } =
       await adminClient.auth.admin.createUser({
         email: internalEmail,
-        password: temporaryPassword,
+        password: temporary,
         email_confirm: true,
         user_metadata: { full_name: fullName },
       });
@@ -232,7 +226,7 @@ Deno.serve(async (req) => {
         zone_id: null,
         active: true,
       },
-      temporary_password: temporaryPassword,
+      temporary_password: temporary,
     }, 201);
   } catch (error) {
     console.error("Unexpected security account function error:", error);
