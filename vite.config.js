@@ -3,6 +3,9 @@ import { defineConfig } from 'vite'
 
 // https://vite.dev/config/
 export default defineConfig({
+  // Relative asset paths so the build works on GitHub Pages
+  // (served from /Irepo-Estate/) as well as at a domain root.
+  base: './',
   plugins: [react()],
   build: {
     rolldownOptions: {
