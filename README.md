@@ -170,3 +170,12 @@ schema. Refresh it after schema changes with:
 - Each vehicle is registered to a resident and their home: Vehicles page → Add vehicle → choose the home, then the driver, then plate, type, colour and make.
 - When security checks a pass, the result lists that resident's registered cars (plate, colour, make, type), so the guard can match the car at the vehicle gate. A visitor code shows the plate the host gave, if any. The offline gate list carries the same details.
 - Database side: `supabase/migrations/20261218220000_gate_shows_vehicles.sql`.
+
+### Security gate screen
+
+Built for guards who may not read well: pictures, colours, sound and very large buttons.
+
+- Choose **IN / OUT** and **WALKING / CAR** with big picture buttons (the choice is remembered).
+- **SCAN** opens the camera and reads the QR code on a gate pass or visitor code; a torch button appears on phones that have one. Phones without a built-in QR reader use the small `jsqr` library, downloaded only when the camera opens.
+- **TYPE CODE** shows a large keypad with only the 32 characters a code can contain; it checks automatically after the 6th character.
+- The answer fills the screen: green **LET IN** or red **STOP**, with a beep, a vibration and a spoken word (sound can be switched off). It shows the name, the home, group size as person icons, and car plates.

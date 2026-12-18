@@ -2164,7 +2164,7 @@ function App() {
         )}
 
         <div className="content" key={page}>
-          <div className="page-heading">
+          {!isSecurity && <div className="page-heading">
             <div><div className="eyebrow"><MapPin size={13} /> IREPO RESIDENTIAL ESTATE</div><h1>{pageTitle}</h1><p>{headingDescription}</p></div>
             <div className="heading-actions">
               {page !== 'Dashboard' && page !== 'Approvals' && page !== 'Access Logs' && <button className="button button-secondary" onClick={exportCsv}><Download size={16} /> Export CSV</button>}
@@ -2173,7 +2173,7 @@ function App() {
 
               {page === 'Buildings' && <button type="button" className="button button-primary" onClick={() => openForm('Building')}><Plus size={17} /> Register Building</button>}
             </div>
-          </div>
+          </div>}
 
           {page !== 'Dashboard' && page !== 'Approvals' && page !== 'Access Logs' && page !== 'Census Campaigns' && <div className="toolbar">
             <div className="search-box"><Search size={17} /><input placeholder={`Search ${page.toLowerCase()}...`} value={search} onChange={e => setSearch(e.target.value)} /></div>
