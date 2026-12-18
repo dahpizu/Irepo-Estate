@@ -242,3 +242,11 @@ tbody td:first-child{padding-left:21px}
 .building-missing>span{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:20px;background:#fff4e0;color:#a35f00;font-size:11px;font-weight:700;white-space:nowrap}
 .text-button.tiny{font-size:11px;padding:2px 4px}
 .street-move{display:flex;gap:8px;align-items:center}.street-move select{min-width:130px}
+.gate-network{display:flex;align-items:center;gap:9px;margin:16px 21px 0;padding:10px 13px;border-radius:10px;font-size:12px;line-height:1.45}
+.gate-network.online{background:#eef8f2;color:#1f7a4a}
+.gate-network.offline{background:#fff4e0;color:#8a5200}
+.gate-network span{flex:1}
+.gate-network svg{flex-shrink:0}
+.gate-offline-tag{display:inline-flex;align-items:center;gap:5px;font-style:normal;font-size:12px;font-weight:700;color:#8a5200;background:#fff4e0;padding:3px 8px;border-radius:20px;margin:4px 0;width:fit-content}
+.gate-recent li.queued{opacity:.8}
+.is-offline .status-dot{background:#e0a100!important;box-shadow:none!important}.sync-indicator.is-offline{background:#fff4e0;color:#8a5200}

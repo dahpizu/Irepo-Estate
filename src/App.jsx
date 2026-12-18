@@ -13,6 +13,7 @@ import { formatPhone, normalizePhone } from './lib/phone'
 import { Empty, PropertyTable, Status } from './components/RecordDisplay'
 import NotificationBell from './components/NotificationBell'
 import { forgetThisDevice } from './lib/push'
+import { clearOfflineData } from './lib/offlineGate'
 
 // Only central admins open this page, so load it on demand.
 const CensusCampaigns = lazy(() => import('./components/CensusCampaigns'))
@@ -66,6 +67,16 @@ function App() {
     }
   })
   const [mobileMenu, setMobileMenu] = useState(false)
+  const [isOnline, setIsOnline] = useState(() => navigator.onLine)
+  useEffect(() => {
+    const update = () => setIsOnline(navigator.onLine)
+    window.addEventListener('online', update)
+    window.addEventListener('offline', update)
+    return () => {
+      window.removeEventListener('online', update)
+      window.removeEventListener('offline', update)
+    }
+  }, [])
   const [zone, setZone] = useState('All Zones')
   const [search, setSearch] = useState('')
   const [properties, setProperties] = useState([])
@@ -1164,6 +1175,7 @@ function App() {
     }
 
     await forgetThisDevice()
+    await clearOfflineData()
     const { error } = await supabase.auth.signOut()
 
     if (error) {
@@ -2146,7 +2158,7 @@ function App() {
           </div>)}
         </div>
         <div className="sidebar-bottom">
-          <div className="demo-banner"><span className="status-dot" /><div><strong>Connected</strong><span>Records are saved to the estate database</span></div></div>
+          <div className={`demo-banner ${isOnline ? '' : 'is-offline'}`}><span className="status-dot" /><div><strong>{isOnline ? 'Connected' : 'Offline'}</strong><span>{isOnline ? 'Records are saved to the estate database' : 'Changes need an internet connection'}</span></div></div>
           <div className="profile"><div className="avatar">{currentInitials}</div><div><strong>{currentFullName || "Signed-in user"}</strong><span>{currentRoleLabel}</span></div><button type="button" className="profile-logout" aria-label="Sign out" title="Sign out" onClick={handleSignOut}><LogOut size={16} /></button></div>
         </div>
       </aside>
@@ -2156,7 +2168,7 @@ function App() {
           <button className="icon-button menu-trigger" aria-label="Open menu" onClick={() => setMobileMenu(true)}><Menu size={21} /></button>
           <div className="breadcrumb">Irepo Estate <span>/</span> <strong>{pageTitle}</strong></div>
           <div className="topbar-right">
-            <div className="sync-indicator"><span className="status-dot" /> Live data</div>
+            <div className={`sync-indicator ${isOnline ? '' : 'is-offline'}`}><span className="status-dot" /> {isOnline ? 'Live data' : 'Offline'}</div>
             <NotificationBell profileId={profile?.id} onOpenLink={link => { if (!isSecurity && link !== 'Gate Check') setPage(link); setMobileMenu(false) }} />
             <div className="top-avatar">{currentInitials}</div>
           </div>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { hasStoredSession, offlineProfileFor, rememberOfflineProfile } from './lib/offlineGate';
 import { supabase } from './lib/supabase';
 import { ProfileContext } from './lib/profile';
 import { normalizePhone } from './lib/phone';
@@ -153,8 +154,20 @@ export default function Auth({ children }) {
 
     let alive = true;
 
+    // A security phone with no network keeps its gate screen: use the saved
+    // profile until the connection (and the real session) comes back.
+    const offlineSession = () => {
+      const saved = !navigator.onLine && hasStoredSession() ? offlineProfileFor() : null;
+      return saved ? { user: { id: saved.id }, offline: true } : null;
+    };
+
     const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!alive) return;
+
+      if (!nextSession && event === 'INITIAL_SESSION' && offlineSession()) {
+        setSession(offlineSession());
+        return;
+      }
 
       setSession(nextSession);
 
@@ -168,6 +181,11 @@ export default function Auth({ children }) {
 
     supabase.auth.getSession().then(({ data, error }) => {
       if (!alive) return;
+      const fallback = data?.session ? null : offlineSession();
+      if (fallback) {
+        setSession(fallback);
+        return;
+      }
       if (error) setMessage(friendlyError(error));
       setSession(data?.session ?? null);
       if (!data?.session) setProfileLoading(false);
@@ -199,6 +217,13 @@ export default function Auth({ children }) {
 
       if (!alive) return;
 
+      const saved = offlineProfileFor(session.user.id);
+      if (error && saved && (!navigator.onLine || /failed to fetch|networkerror|load failed|network request failed/i.test(error.message || ''))) {
+        setProfile(saved);
+        setProfileLoading(false);
+        return;
+      }
+
       if (error || !data || data.active !== true) {
         setProfile(null);
         setProfileLoading(false);
@@ -213,6 +238,7 @@ export default function Auth({ children }) {
         return;
       }
 
+      rememberOfflineProfile(data);
       setProfile(data);
       setProfileLoading(false);
     }
