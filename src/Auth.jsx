@@ -4,6 +4,7 @@ import { supabase } from './lib/supabase';
 import { ProfileContext } from './lib/profile';
 import { normalizePhone } from './lib/phone';
 import MadeBy from './components/MadeBy';
+import { logVisit } from './lib/siteVisits';
 import {
   AlertCircle, ArrowLeft, Building2, CheckCircle2, ClipboardCheck,
   Eye, EyeOff, KeyRound, Phone, ShieldCheck, Ticket, Users,
@@ -243,6 +244,7 @@ export default function Auth({ children }) {
       }
 
       rememberOfflineProfile(data);
+      logVisit('sign_in');
       setProfile(data);
       setProfileLoading(false);
     }

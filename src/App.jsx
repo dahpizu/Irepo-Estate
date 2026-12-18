@@ -4,7 +4,7 @@ import {
   ClipboardCheck, Search, Plus, Menu, X, ChevronDown,
   MapPin, Building2, UserRound, Clock, Download, Filter,
   CheckCircle2, AlertCircle, LogOut,
-  ArrowUpRight, Activity, KeyRound
+  ArrowUpRight, Activity, KeyRound, Eye
 } from 'lucide-react'
 import './App.css'
 import './theme.css'
@@ -16,11 +16,13 @@ import MadeBy from './components/MadeBy'
 import NotificationBell from './components/NotificationBell'
 import { forgetThisDevice } from './lib/push'
 import { clearOfflineData } from './lib/offlineGate'
+import { logVisit } from './lib/siteVisits'
 
 // Only central admins open this page, so load it on demand.
 const CensusCampaigns = lazy(() => import('./components/CensusCampaigns'))
 const AccessCodeModal = lazy(() => import('./components/AccessCodeModal'))
 const AccessLogs = lazy(() => import('./components/AccessLogs'))
+const SiteVisits = lazy(() => import('./components/SiteVisits'))
 const GateCheck = lazy(() => import('./components/GateCheck'))
 const CensusReviewQueue = lazy(() => import('./components/CensusReviewQueue'))
 
@@ -129,7 +131,19 @@ function App() {
   const [cloudVehicleError, setCloudVehicleError] = useState('')
 
   // Fall back to the dashboard if the role cannot open the requested page.
-  const page = canOpenPage(currentRole, requestedPage) ? requestedPage : 'Dashboard'
+  const [isSiteOwner, setIsSiteOwner] = useState(false)
+  const page = canOpenPage(currentRole, requestedPage) && (requestedPage !== 'Site Visits' || isSiteOwner) ? requestedPage : 'Dashboard'
+
+  useEffect(() => {
+    if (currentRole !== 'central_admin' || !supabase) return
+    let cancelled = false
+    supabase.rpc('am_site_owner').then(({ data }) => { if (!cancelled) setIsSiteOwner(data === true) }, () => {})
+    return () => { cancelled = true }
+  }, [currentRole])
+
+  useEffect(() => {
+    if (currentRole) logVisit('page', currentRole === 'security_officer' ? 'Gate Check' : page)
+  }, [page, currentRole])
   const isAdmin = ['central_admin', 'zone_admin'].includes(currentRole)
   const canEditCensus = ['central_admin', 'zone_admin', 'census_officer'].includes(currentRole)
   const isSecurity = currentRole === 'security_officer'
@@ -2089,7 +2103,8 @@ function App() {
     'Street Management': 'Select the active street for each zone, monitor census progress, and complete streets before moving to the next.',
     'Census Campaigns': 'Create and manage census campaigns, officer assignments, and campaign history.',
     Approvals: 'Review census submissions through the estate approval process.',
-    'Access Logs': 'Monitor recorded security and gate activity.'
+    'Access Logs': 'Monitor recorded security and gate activity.',
+    'Site Visits': 'Who opened the site and who signed in. Only you can see this page.'
   }[page] || ''
   const headingDescription = isSecurity
     ? 'Check resident access codes at the estate gate.'
@@ -2131,7 +2146,7 @@ function App() {
         <div className="nav-scroll">
           {navGroups.map(group => <div className="nav-group" key={group.label}>
             <p className="nav-label">{group.label}</p>
-            {group.items.filter(item => canOpenPage(currentRole, item.id)).map(item => <button key={item.id} className={`nav-item ${page === item.id ? 'active' : ''}`} onClick={() => { setPage(item.id); setSearch(''); setMobileMenu(false) }}>
+            {[...group.items, ...(group.label === 'MANAGEMENT' && isSiteOwner ? [{ id: 'Site Visits', icon: Eye }] : [])].filter(item => canOpenPage(currentRole, item.id)).map(item => <button key={item.id} className={`nav-item ${page === item.id ? 'active' : ''}`} onClick={() => { setPage(item.id); setSearch(''); setMobileMenu(false) }}>
               <item.icon size={18} strokeWidth={1.8} /><span>{item.id}</span>
               {item.id === 'Approvals' && approvals.length > 0 && <span className="nav-count">{approvals.length}</span>}
             </button>)}
@@ -2167,7 +2182,7 @@ function App() {
           {!isSecurity && <div className="page-heading">
             <div><div className="eyebrow"><MapPin size={13} /> IREPO RESIDENTIAL ESTATE</div><h1>{pageTitle}</h1><p>{headingDescription}</p></div>
             <div className="heading-actions">
-              {page !== 'Dashboard' && page !== 'Approvals' && page !== 'Access Logs' && <button className="button button-secondary" onClick={exportCsv}><Download size={16} /> Export CSV</button>}
+              {page !== 'Dashboard' && page !== 'Approvals' && page !== 'Access Logs' && page !== 'Site Visits' && <button className="button button-secondary" onClick={exportCsv}><Download size={16} /> Export CSV</button>}
               {['Properties', 'Residents', 'Households', 'Vehicles', 'Staff & Security'].includes(page) && <button className="button button-primary" onClick={() => openForm(page === 'Properties' ? 'Property' : page === 'Residents' ? 'Resident' : page === 'Households' ? 'Household' : page === 'Vehicles' ? 'Vehicle' : 'Staff member')}><Plus size={17} /> Add {page === 'Properties' ? 'property' : page === 'Residents' ? 'person' : page === 'Households' ? 'household' : page === 'Vehicles' ? 'vehicle' : 'staff'}</button>}
               {page === 'Dashboard' && canEditCensus && <button className="button button-primary" onClick={() => openForm('Property')}><Plus size={17} /> Register property</button>}
 
@@ -2175,7 +2190,7 @@ function App() {
             </div>
           </div>}
 
-          {page !== 'Dashboard' && page !== 'Approvals' && page !== 'Access Logs' && page !== 'Census Campaigns' && <div className="toolbar">
+          {page !== 'Dashboard' && page !== 'Approvals' && page !== 'Access Logs' && page !== 'Census Campaigns' && page !== 'Site Visits' && <div className="toolbar">
             <div className="search-box"><Search size={17} /><input placeholder={`Search ${page.toLowerCase()}...`} value={search} onChange={e => setSearch(e.target.value)} /></div>
             <div className="select-wrap"><Filter size={15} /><select value={zone} onChange={e => setZone(e.target.value)}>{zones.map(z => <option key={z}>{z}</option>)}</select><ChevronDown size={14} /></div>
           </div>}
@@ -2575,6 +2590,7 @@ function App() {
           </section>}
 
           {page === 'Access Logs' && <Suspense fallback={pageLoading}><AccessLogs /></Suspense>}
+          {page === 'Site Visits' && isSiteOwner && <Suspense fallback={pageLoading}><SiteVisits /></Suspense>}
 
           <footer className="footer"><span>© {new Date().getFullYear()} Irepo Estate Management · Estate Census & Security System</span><MadeBy /></footer>
         </div>

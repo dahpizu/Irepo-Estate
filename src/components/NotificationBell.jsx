@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   Bell, BellOff, BellRing, CheckCheck, Smartphone, ClipboardCheck, DoorOpen, KeyRound, LogIn, LogOut,
-  PartyPopper, ShieldAlert, Ticket, UserPlus, X
+  PartyPopper, ShieldAlert, Ticket, UserPlus, X, Eye
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { isIos, phoneAlertStatus, turnOffPhoneAlerts, turnOnPhoneAlerts } from '../lib/push'
@@ -23,7 +23,9 @@ const kinds = {
   record_approved: { icon: ClipboardCheck, tone: 'good' },
   record_rejected: { icon: ClipboardCheck, tone: 'bad' },
   new_occupant: { icon: UserPlus, tone: 'info' },
-  welcome: { icon: PartyPopper, tone: 'good' }
+  welcome: { icon: PartyPopper, tone: 'good' },
+  site_visit: { icon: Eye, tone: 'info' },
+  site_sign_in: { icon: LogIn, tone: 'good' }
 }
 
 function timeAgo(value) {

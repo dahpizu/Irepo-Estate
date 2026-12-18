@@ -9,6 +9,7 @@ import { useProfile } from '../lib/profile'
 import MadeBy from './MadeBy'
 import NotificationBell from './NotificationBell'
 import { forgetThisDevice } from '../lib/push'
+import { logVisit } from '../lib/siteVisits'
 import './ResidentPortal.css'
 
 const typeLabels = {
@@ -143,6 +144,11 @@ export default function ResidentPortal({ initialTab = 'pass' }) {
     { id: 'home', label: 'My home', icon: House },
     ...(isLandlord ? [{ id: 'buildings', label: 'My tenants', icon: Users }] : [])
   ]
+
+  useEffect(() => {
+    logVisit('page', `Portal: ${tabs.find(item => item.id === tab)?.label || tab}`)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab])
 
   function goToTab(next) {
     if (next === tab) return

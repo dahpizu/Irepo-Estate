@@ -4,7 +4,7 @@
 // - keeps a copy of the app itself (not data) so the security gate screen
 //   opens without internet. Pages are network-first, build files cache-first.
 
-const SHELL_CACHE = 'irepo-shell-v4'
+const SHELL_CACHE = 'irepo-shell-v5'
 
 self.addEventListener('install', () => self.skipWaiting())
 self.addEventListener('activate', event => event.waitUntil((async () => {
