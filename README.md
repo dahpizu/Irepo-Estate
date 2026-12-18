@@ -158,7 +158,7 @@ schema. Refresh it after schema changes with:
 
 ## Gate access codes
 
-- Each approved resident can be issued one random code (e.g. `K7P4-M2XQ`) with a
+- Each approved resident can be issued one random 6-character code (e.g. `K7P4M2`; letters and digits without look-alikes such as 0/O and 1/I; visitor codes use the same format) with a
   QR code and printable card: Residents page → Access code.
 - Security officers check codes on their dashboard; every check is written to
   `gate_access_logs` and shown on the Access Logs page.

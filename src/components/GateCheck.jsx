@@ -96,11 +96,11 @@ export default function GateCheck({ officerName }) {
           className="gate-code-input"
           value={code}
           onChange={e => setCode(e.target.value.toUpperCase())}
-          placeholder="XXXX-XXXX"
+          placeholder="e.g. K7P4M2"
           autoComplete="off"
           autoCapitalize="characters"
           spellCheck="false"
-          maxLength={12}
+          maxLength={10}
           aria-label="Access code"
           autoFocus
         />
