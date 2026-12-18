@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  Bell, BellRing, CheckCheck, ClipboardCheck, DoorOpen, KeyRound, LogIn, LogOut,
+  Bell, BellOff, BellRing, CheckCheck, Smartphone, ClipboardCheck, DoorOpen, KeyRound, LogIn, LogOut,
   PartyPopper, ShieldAlert, Ticket, UserPlus, X
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { isIos, phoneAlertStatus, turnOffPhoneAlerts, turnOnPhoneAlerts } from '../lib/push'
 import './NotificationBell.css'
 
 // Icon and colour for each kind of notification the database sends.
@@ -34,7 +35,6 @@ function timeAgo(value) {
   return new Date(value).toLocaleDateString([], { day: 'numeric', month: 'short' })
 }
 
-const popupsSupported = typeof window !== 'undefined' && 'Notification' in window
 
 // The bell in the staff top bar and the resident portal header. Shows the
 // signed-in person's notifications live, and phone/browser pop-ups for new
@@ -46,7 +46,9 @@ export default function NotificationBell({ profileId, onOpenLink, onNew, classNa
   }, [onNew])
   const [items, setItems] = useState([])
   const [open, setOpen] = useState(false)
-  const [permission, setPermission] = useState(popupsSupported ? Notification.permission : 'unsupported')
+  const [alerts, setAlerts] = useState('checking')
+  const [alertsBusy, setAlertsBusy] = useState(false)
+  const [alertsError, setAlertsError] = useState('')
   const panelRef = useRef(null)
 
   useEffect(() => {
@@ -75,17 +77,6 @@ export default function NotificationBell({ profileId, onOpenLink, onNew, classNa
         const item = payload.new
         setItems(current => [item, ...current.filter(old => old.id !== item.id)].slice(0, 40))
         onNewRef.current?.(item)
-        if (popupsSupported && Notification.permission === 'granted') {
-          try {
-            const popup = new Notification(item.title, { body: item.body || '', icon: `${import.meta.env.BASE_URL}favicon.svg`, tag: item.id })
-            popup.onclick = () => {
-              window.focus()
-              popup.close()
-            }
-          } catch {
-            // Some phones only allow pop-ups from an installed app; the bell still updates.
-          }
-        }
       })
       .subscribe()
 
@@ -95,6 +86,17 @@ export default function NotificationBell({ profileId, onOpenLink, onNew, classNa
       cancelled = true
       window.clearInterval(timer)
       supabase.removeChannel(channel)
+    }
+  }, [profileId])
+
+  useEffect(() => {
+    if (!profileId) return undefined
+    let cancelled = false
+    phoneAlertStatus()
+      .then(status => { if (!cancelled) setAlerts(status) })
+      .catch(() => { if (!cancelled) setAlerts('off') })
+    return () => {
+      cancelled = true
     }
   }, [profileId])
 
@@ -127,10 +129,16 @@ export default function NotificationBell({ profileId, onOpenLink, onNew, classNa
     if (ids.length) await supabase.from('notifications').delete().in('id', ids)
   }
 
-  async function enablePopups() {
-    if (!popupsSupported) return
-    const result = await Notification.requestPermission()
-    setPermission(result)
+  async function switchAlerts(on) {
+    setAlertsBusy(true)
+    setAlertsError('')
+    try {
+      setAlerts(on ? await turnOnPhoneAlerts() : await turnOffPhoneAlerts())
+    } catch (error) {
+      setAlertsError(error?.message ? `Couldn't change phone alerts: ${error.message}` : "Couldn't change phone alerts.")
+    } finally {
+      setAlertsBusy(false)
+    }
   }
 
   function openItem(item) {
@@ -166,12 +174,25 @@ export default function NotificationBell({ profileId, onOpenLink, onNew, classNa
             </div>
           </header>
 
-          {permission === 'default' && (
-            <button type="button" className="nb-popups" onClick={enablePopups}>
-              <BellRing size={16} />
-              <span><strong>Turn on pop-up alerts</strong>Get an alert on this device the moment something happens.</span>
+          {alerts === 'off' && (
+            <button type="button" className="nb-popups" onClick={() => switchAlerts(true)} disabled={alertsBusy}>
+              <Smartphone size={16} />
+              <span><strong>{alertsBusy ? 'Turning on…' : 'Turn on phone alerts'}</strong>Get an alert on this phone or computer the moment something happens, even when the app is closed.</span>
             </button>
           )}
+          {alerts === 'needs-install' && (
+            <div className="nb-popups static">
+              <Smartphone size={16} />
+              <span><strong>Get alerts on your iPhone</strong>Tap the Share button, choose <b>Add to Home Screen</b>, then open Irepo Estate from your home screen and turn on alerts here.</span>
+            </div>
+          )}
+          {alerts === 'blocked' && (
+            <div className="nb-popups static muted">
+              <BellOff size={16} />
+              <span><strong>Alerts are blocked</strong>{isIos() ? 'Allow notifications for Irepo Estate in your iPhone Settings → Notifications.' : "Allow notifications for this site in your browser's site settings, then reload."}</span>
+            </div>
+          )}
+          {alertsError && <p className="nb-error">{alertsError}</p>}
 
           <div className="nb-list">
             {items.length === 0 ? (
@@ -197,10 +218,12 @@ export default function NotificationBell({ profileId, onOpenLink, onNew, classNa
             })}
           </div>
 
-          {items.length > 0 && (
+          {(items.length > 0 || alerts === 'on') && (
             <footer className="nb-foot">
-              {permission === 'denied' ? <span>Pop-up alerts are blocked in this browser's settings.</span> : <span />}
-              <button type="button" className="nb-link" onClick={clearAll}>Clear all</button>
+              {alerts === 'on'
+                ? <span className="nb-on"><Smartphone size={13} /> Phone alerts on · <button type="button" className="nb-link small" onClick={() => switchAlerts(false)} disabled={alertsBusy}>Turn off</button></span>
+                : <span />}
+              {items.length > 0 && <button type="button" className="nb-link" onClick={clearAll}>Clear all</button>}
             </footer>
           )}
         </section>

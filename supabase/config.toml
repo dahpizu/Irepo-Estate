@@ -34,3 +34,7 @@ verify_jwt = true
 [functions.resident-login]
 enabled = true
 verify_jwt = true
+
+[functions.send-push]
+enabled = true
+verify_jwt = false

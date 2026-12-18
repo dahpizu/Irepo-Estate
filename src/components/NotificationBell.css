@@ -173,3 +173,10 @@
 @media (max-width: 560px) {
   .nb-panel { position: fixed; top: 64px; right: 12px; left: 12px; width: auto; }
 }
+.nb-popups.static { border-style: solid; cursor: default; }
+.nb-popups.muted { border-color: #e3e8ef; background: #f7f8fa; color: #7b8799; }
+.nb-popups.muted strong { color: #3b4859; }
+.nb-popups:disabled { opacity: .7; }
+.nb-error { margin: 6px 14px 0; font-size: 12px; color: #c23b3b; }
+.nb-on { display: inline-flex; align-items: center; gap: 4px; color: #198a50; font-weight: 700; }
+.nb-link.small { font-size: 11px; padding: 2px 4px; }

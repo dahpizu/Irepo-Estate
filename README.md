@@ -58,8 +58,17 @@ phone/browser pop-ups once the person allows them:
 - whoever registered a record: when it is approved or rejected.
 
 They are written by database triggers into `public.notifications`, which each person
-can read only for themselves; older than 90 days are cleared. Pop-ups appear while the
-app is open in a tab.
+can read only for themselves; older than 90 days are cleared.
+
+**Phone alerts (Web Push).** In the bell, "Turn on phone alerts" saves the device to
+`public.push_subscriptions`; each new notification is then pushed to it by the
+`send-push` edge function (called by a trigger through `pg_net`), so it arrives even
+when the app is closed. Android/desktop: works in Chrome, Edge and Firefox. iPhone
+(iOS 16.4+): first Share → Add to Home Screen, open the app from the home screen, then
+turn alerts on. Signing out removes the device.
+Setup (once): Supabase secrets `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`,
+`PUSH_WEBHOOK_SECRET`, and the same webhook secret in Vault as `push_webhook_secret`.
+The VAPID public key is also in `src/lib/push.js`.
 
 **Gate history.** The portal's History tab lists the person's own entries and exits and
 their visitors' (last 60 days). Nobody else's movements are shown.

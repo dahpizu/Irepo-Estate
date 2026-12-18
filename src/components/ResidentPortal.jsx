@@ -7,6 +7,7 @@ import {
 import { supabase } from '../lib/supabase'
 import { useProfile } from '../lib/profile'
 import NotificationBell from './NotificationBell'
+import { forgetThisDevice } from '../lib/push'
 import './ResidentPortal.css'
 
 const typeLabels = {
@@ -93,7 +94,7 @@ export default function ResidentPortal({ initialTab = 'pass' }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
-  const [tab, setTab] = useState(initialTab || 'pass')
+  const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get('tab') || initialTab || 'pass')
   const [toast, setToast] = useState('')
   const [reload, setReload] = useState(0)
 
@@ -154,7 +155,7 @@ export default function ResidentPortal({ initialTab = 'pass' }) {
             onOpenLink={link => setTab(['pass', 'visitors', 'history', 'home', 'buildings'].includes(link) ? link : 'pass')}
           />
           <div className="rp-avatar" aria-hidden="true">{initials}</div>
-          <button type="button" className="rp-icon-button" onClick={() => supabase.auth.signOut()} aria-label="Sign out" title="Sign out">
+          <button type="button" className="rp-icon-button" onClick={async () => { await forgetThisDevice(); supabase.auth.signOut() }} aria-label="Sign out" title="Sign out">
             <LogOut size={18} />
           </button>
         </div>

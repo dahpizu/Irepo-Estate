@@ -12,6 +12,7 @@ import { useProfile } from './lib/profile'
 import { formatPhone, normalizePhone } from './lib/phone'
 import { Empty, PropertyTable, Status } from './components/RecordDisplay'
 import NotificationBell from './components/NotificationBell'
+import { forgetThisDevice } from './lib/push'
 
 // Only central admins open this page, so load it on demand.
 const CensusCampaigns = lazy(() => import('./components/CensusCampaigns'))
@@ -58,7 +59,8 @@ function buildingLabel(building) {
 function App() {
   const [requestedPage, setPage] = useState(() => {
     try {
-      return sessionStorage.getItem('irepo-current-page') || 'Dashboard'
+      return new URLSearchParams(window.location.search).get('page')
+        || sessionStorage.getItem('irepo-current-page') || 'Dashboard'
     } catch {
       return 'Dashboard'
     }
@@ -1146,6 +1148,7 @@ function App() {
       return
     }
 
+    await forgetThisDevice()
     const { error } = await supabase.auth.signOut()
 
     if (error) {
