@@ -91,6 +91,8 @@ function App() {
   const currentZoneId = profile?.zone_id || null
   const [availableZones, setAvailableZones] = useState([])
   const [availableStreets, setAvailableStreets] = useState([])
+  const [streetMoves, setStreetMoves] = useState({})
+  const [streetMoving, setStreetMoving] = useState('')
   const [censusSettings, setCensusSettings] = useState([])
   const [selectedStreetByZone, setSelectedStreetByZone] = useState({})
   const [censusSettingsLoading, setCensusSettingsLoading] = useState(false)
@@ -177,7 +179,7 @@ function App() {
     async function loadAvailableStreets() {
       const { data, error } = await supabase
         .from('streets')
-        .select('id, zone_id, street_name, street_code, street_number')
+        .select('id, zone_id, street_name, street_code, street_number, gate_order')
         .order('street_number')
 
       if (cancelled) return
@@ -1084,6 +1086,19 @@ function App() {
       // No JSON body; use the fallback.
     }
     return error?.message || fallback
+  }
+
+  async function moveStreet(street) {
+    const targetZone = availableZones.find(item => item.id === streetMoves[street.id])
+    if (!targetZone) return notify('Choose the zone to move this street to.')
+    const buildingCount = buildings.filter(item => item.streetId === street.id).length
+    if (!window.confirm(`Move ${street.street_name} to ${targetZone.name}? Its ${buildingCount} building(s), homes, people, gate passes and visitor codes move with it, and their zone codes are reissued for ${targetZone.name}.`)) return
+    setStreetMoving(street.id)
+    const { data, error } = await supabase.rpc('move_street_to_zone', { p_street_id: street.id, p_zone_id: targetZone.id })
+    setStreetMoving('')
+    if (error) return notify(`Street not moved: ${error.message}`)
+    notify(`${street.street_name} is now in ${targetZone.name} as ${data}. Refreshing…`)
+    window.setTimeout(() => window.location.reload(), 1400)
   }
 
   async function saveBuildingAssign(event) {
@@ -2275,6 +2290,49 @@ function App() {
               <div className="role-notice">
                 <Building2 size={17} />
                 <span>Census officers can register buildings only on their zone’s active street while its census is in progress. An administrator must complete the current street before selecting another.</span>
+              </div>
+            </section>
+          )}
+
+          {page === 'Street Management' && (
+            <section className="panel data-panel">
+              <div className="panel-heading">
+                <div>
+                  <h2>Streets</h2>
+                  <p>{availableStreets.length} streets, in order from the gate. {currentRole === 'central_admin' ? 'Move a street when you confirm which zone it belongs to.' : ''}</p>
+                </div>
+                <span className="count-pill">Zones A–D</span>
+              </div>
+              <div className="table-scroll">
+                <table>
+                  <thead><tr><th>FROM GATE</th><th>STREET</th><th>ZONE</th><th>BUILDINGS</th>{currentRole === 'central_admin' && <th>MOVE TO ZONE</th>}</tr></thead>
+                  <tbody>
+                    {[...availableStreets]
+                      .sort((a, b) => (a.gate_order ?? 999) - (b.gate_order ?? 999) || a.street_code.localeCompare(b.street_code))
+                      .map(street => {
+                        const streetZone = availableZones.find(item => item.id === street.zone_id)
+                        return (
+                          <tr key={street.id}>
+                            <td>{street.gate_order ? `#${street.gate_order}` : '—'}</td>
+                            <td><div className="building-cell"><div><strong>{street.street_name}</strong><span>{street.street_code}</span></div></div></td>
+                            <td>{streetZone?.name || 'Unknown'}</td>
+                            <td>{buildings.filter(item => item.streetId === street.id).length}</td>
+                            {currentRole === 'central_admin' && <td>
+                              <div className="street-move">
+                                <select value={streetMoves[street.id] || ''} onChange={event => setStreetMoves(current => ({ ...current, [street.id]: event.target.value }))} aria-label={`Move ${street.street_name} to zone`}>
+                                  <option value="">Choose zone…</option>
+                                  {availableZones.filter(item => item.id !== street.zone_id).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                                </select>
+                                <button type="button" className="button button-secondary" disabled={!streetMoves[street.id] || streetMoving === street.id} onClick={() => moveStreet(street)}>
+                                  {streetMoving === street.id ? 'Moving…' : 'Move'}
+                                </button>
+                              </div>
+                            </td>}
+                          </tr>
+                        )
+                      })}
+                  </tbody>
+                </table>
               </div>
             </section>
           )}
