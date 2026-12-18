@@ -138,7 +138,7 @@ export default function ResidentPortal({ initialTab = 'pass' }) {
     { id: 'visitors', label: 'Visitors', icon: Ticket },
     { id: 'history', label: 'History', icon: History },
     { id: 'home', label: 'My home', icon: House },
-    ...(isLandlord ? [{ id: 'buildings', label: 'My buildings', icon: Building2 }] : [])
+    ...(isLandlord ? [{ id: 'buildings', label: 'My tenants', icon: Users }] : [])
   ]
 
   return (
@@ -621,39 +621,62 @@ function HomeTab({ homes }) {
   )
 }
 
+function personLabel(person, unit) {
+  if (person.resident_type === 'tenant' && unit.property_type === 'shop') return 'Shop tenant'
+  return typeLabels[person.resident_type] || person.resident_type
+}
+
 function BuildingsTab({ properties }) {
+  const [query, setQuery] = useState('')
+  const needle = query.trim().toLowerCase()
+
   return (
     <div className="rp-stack">
       {properties.map(property => {
-        const people = property.units.flatMap(unit => unit.people)
-        const tenants = people.filter(person => person.resident_type === 'tenant').length
+        const people = property.units.flatMap(unit => unit.people.map(person => ({ ...person, unit })))
+        const occupants = people.filter(person => !person.is_me && !['landlord', 'owner'].includes(person.resident_type))
+        const shopTenants = occupants.filter(person => person.unit.property_type === 'shop').length
+        const tenants = occupants.length - shopTenants
+        const vacant = property.units.filter(unit => unit.people.length === 0).length
+        const shown = occupants.filter(person => !needle
+          || person.full_name.toLowerCase().includes(needle)
+          || (person.unit.unit_label || person.unit.address || '').toLowerCase().includes(needle))
+
         return (
           <section className="rp-card" key={property.property_code}>
             <h2>{property.building_name || property.address}</h2>
             <p className="rp-muted">{property.building_code || property.property_code}</p>
 
             <div className="rp-stats">
-              <div><strong>{property.units.length}</strong><span>{property.units.length === 1 ? 'Unit' : 'Units'}</span></div>
               <div><strong>{tenants}</strong><span>{tenants === 1 ? 'Tenant' : 'Tenants'}</span></div>
-              <div><strong>{people.length}</strong><span>People</span></div>
+              <div><strong>{shopTenants}</strong><span>{shopTenants === 1 ? 'Shop tenant' : 'Shop tenants'}</span></div>
+              <div><strong>{vacant}</strong><span>{vacant === 1 ? 'Empty unit' : 'Empty units'}</span></div>
             </div>
 
-            {property.units.map(unit => (
-              <div className="rp-unit" key={unit.property_code}>
-                <div className="rp-unit-head">
-                  <strong>{unit.unit_label || unit.property_name || unit.address}</strong>
-                  <span className="rp-mono">{unit.property_code}</span>
-                </div>
-                {unit.people.length === 0 ? <p className="rp-muted small">No approved residents recorded.</p> : (
-                  <ul className="rp-people">
-                    {unit.people.map((person, index) => (
-                      <li key={`${person.full_name}-${index}`}><span>{person.full_name}</span><small>{typeLabels[person.resident_type] || person.resident_type}</small></li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            ))}
-            <p className="rp-muted small">Only approved census records are shown. Contact the zone office about changes.</p>
+            <h3><Users size={16} /> Who lives here</h3>
+            {occupants.length > 6 && (
+              <input className="rp-search" type="search" placeholder="Search name or flat" value={query} onChange={event => setQuery(event.target.value)} />
+            )}
+            {occupants.length === 0 ? <p className="rp-muted small">No approved tenants recorded in this building yet.</p> : (
+              <ul className="rp-tenants">
+                {shown.map((person, index) => (
+                  <li key={`${person.full_name}-${index}`}>
+                    <span className="rp-tenant-avatar" aria-hidden="true">{person.full_name.replace(/^(Mr|Mrs|Miss|Ms|Dr|Chief|Alhaji|Alhaja|Engr\.|Pastor)\s+/i, '').slice(0, 1)}</span>
+                    <div className="rp-list-main">
+                      <strong>{person.full_name}</strong>
+                      <span>{person.unit.unit_label || person.unit.address}</span>
+                    </div>
+                    <span className={`rp-chip ${person.unit.property_type === 'shop' ? 'warn' : 'ok'}`}>{personLabel(person, person.unit)}</span>
+                  </li>
+                ))}
+                {shown.length === 0 && <li className="rp-muted">No one matches “{query}”.</li>}
+              </ul>
+            )}
+
+            {vacant > 0 && (
+              <p className="rp-muted small">Empty: {property.units.filter(unit => unit.people.length === 0).map(unit => unit.unit_label || unit.address).join(', ')}</p>
+            )}
+            <p className="rp-muted small">Only approved census records are shown. Tell the zone office when someone moves in or out.</p>
           </section>
         )
       })}

@@ -348,3 +348,12 @@
 .rp-history-icon.bad { background: #fdecec; color: #c23b3b; }
 .rp-history-reason { color: #c23b3b !important; }
 .rp-muted.center { text-align: center; }
+
+/* Landlord: who lives in my building */
+.rp-chip.warn { background: #fff4e0; color: #a35f00; }
+.rp-search { width: 100%; margin: 4px 0 10px; padding: 10px 12px; border: 1px solid #dfe5ee; border-radius: 10px; font-size: 14px; }
+.rp-tenants { list-style: none; margin: 0; padding: 0; }
+.rp-tenants li { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-top: 1px solid #eef1f5; }
+.rp-tenants li:first-child { border-top: 0; }
+.rp-tenants .rp-list-main { flex: 1; }
+.rp-tenant-avatar { flex-shrink: 0; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; background: #eaf2fd; color: #1857b8; font-weight: 800; font-size: 14px; }
