@@ -190,10 +190,10 @@ export default function CensusCampaigns({ currentRole, availableZones, notify })
   const inputStyle = {
     width: '100%',
     padding: '10px 11px',
-    border: '1px solid #dce3ed',
+    border: '1px solid #dce4ed',
     borderRadius: '7px',
     background: '#fff',
-    color: '#253246',
+    color: '#233142',
     font: 'inherit',
     fontSize: '12px'
   }
@@ -211,10 +211,10 @@ export default function CensusCampaigns({ currentRole, availableZones, notify })
     borderRadius: '6px',
     background: status === 'active' ? '#e5f7ed' :
       status === 'closed' ? '#edf0f4' :
-      status === 'paused' ? '#fff2df' : '#eaf2ff',
+      status === 'paused' ? '#fff2df' : '#f0f4f9',
     color: status === 'active' ? '#187346' :
       status === 'closed' ? '#596579' :
-      status === 'paused' ? '#996018' : '#1c58b6',
+      status === 'paused' ? '#996018' : '#1d3858',
     fontSize: '10px',
     fontWeight: 700,
     textTransform: 'capitalize'
@@ -329,7 +329,7 @@ export default function CensusCampaigns({ currentRole, availableZones, notify })
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
                     <div>
-                      <h3 style={{ margin: '0 0 5px', fontSize: '14px', color: '#253246' }}>
+                      <h3 style={{ margin: '0 0 5px', fontSize: '14px', color: '#233142' }}>
                         {campaign.name}
                       </h3>
                       <p style={{ margin: 0, color: '#687588', fontSize: '11px', lineHeight: 1.6 }}>

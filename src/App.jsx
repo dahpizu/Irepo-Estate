@@ -3,14 +3,16 @@ import {
   LayoutDashboard, House, Users, Car, ShieldCheck,
   ClipboardCheck, Search, Plus, Menu, X, ChevronDown,
   MapPin, Building2, UserRound, Clock, Download, Filter,
-  CheckCircle2, AlertCircle, LogOut, QrCode,
+  CheckCircle2, AlertCircle, LogOut,
   ArrowUpRight, Activity, KeyRound
 } from 'lucide-react'
 import './App.css'
+import './theme.css'
 import { supabase } from './lib/supabase'
 import { useProfile } from './lib/profile'
 import { formatPhone, normalizePhone } from './lib/phone'
 import { Empty, PropertyTable, Status } from './components/RecordDisplay'
+import MadeBy from './components/MadeBy'
 import NotificationBell from './components/NotificationBell'
 import { forgetThisDevice } from './lib/push'
 import { clearOfflineData } from './lib/offlineGate'
@@ -67,6 +69,7 @@ function App() {
     }
   })
   const [mobileMenu, setMobileMenu] = useState(false)
+  const menuSwipe = useRef(null)
   const [isOnline, setIsOnline] = useState(() => navigator.onLine)
   useEffect(() => {
     const update = () => setIsOnline(navigator.onLine)
@@ -695,7 +698,7 @@ function App() {
 
       const { data: vehicleRows, error: vehicleError } = await supabase
         .from('vehicles')
-        .select('id, zone_id, resident_id, plate_number, vehicle_type, status, qr_token, created_at')
+        .select('id, zone_id, resident_id, plate_number, vehicle_type, make, colour, status, qr_token, created_at')
         .order('created_at', { ascending: false })
 
       if (cancelled) return
@@ -717,11 +720,15 @@ function App() {
       const [
         { data: residentRows, error: residentError },
         { data: propertyRows, error: propertyError },
-        { data: zoneRows, error: zoneError }
+        { data: zoneRows, error: zoneError },
+        { data: buildingRows },
+        { data: streetRows }
       ] = await Promise.all([
-        supabase.from('residents').select('id, full_name, property_id'),
-        supabase.from('properties').select('id, property_code'),
-        supabase.from('zones').select('id, name')
+        supabase.from('residents').select('id, full_name, property_id, resident_type'),
+        supabase.from('properties').select('id, property_code, address, unit_label, building_id'),
+        supabase.from('zones').select('id, name'),
+        supabase.from('buildings').select('id, building_code, physical_house_number, building_name, street_id'),
+        supabase.from('streets').select('id, street_name')
       ])
 
       if (cancelled) return
@@ -746,6 +753,16 @@ function App() {
       const zoneById = Object.fromEntries(
         (zoneRows || []).map(item => [item.id, item.name])
       )
+      const streetNameById = Object.fromEntries((streetRows || []).map(item => [item.id, item.street_name]))
+      const vehicleBuildingById = Object.fromEntries(
+        (buildingRows || []).map(item => [item.id, {
+          code: item.building_code,
+          physicalHouseNumber: item.physical_house_number,
+          street: streetNameById[item.street_id] || '',
+          name: item.building_name
+        }])
+      )
+      const ownerRoles = { landlord: 'Landlord', tenant: 'Tenant', owner: 'Shop owner', family_member: 'Resident', staff: 'Staff', other: 'Other' }
 
       const typeLabels = {
         car: 'Car',
@@ -775,7 +792,12 @@ function App() {
           id: item.id,
           plate: item.plate_number,
           owner: resident?.full_name || 'Owner unavailable',
+          ownerRole: ownerRoles[resident?.resident_type] || '',
           property: property?.property_code || 'Property unavailable',
+          home: buildingAddress(vehicleBuildingById[property?.building_id], property?.unit_label) || property?.address || '',
+          buildingCode: vehicleBuildingById[property?.building_id]?.code || '',
+          make: item.make || '',
+          colour: item.colour || '',
           zone: zoneById[item.zone_id] || 'Unknown Zone',
           type: typeLabels[String(item.vehicle_type).toLowerCase()] || item.vehicle_type,
           status: statusLabels[String(item.status).toLowerCase()] || item.status,
@@ -1015,7 +1037,7 @@ function App() {
 
   const filteredVehicles = useMemo(() => vehicles.filter(item =>
     (zone === 'All Zones' || item.zone === zone) &&
-    `${item.plate} ${item.owner} ${item.property}`.toLowerCase().includes(search.toLowerCase())
+    `${item.plate} ${item.plate?.replace(/-/g, "")} ${item.owner} ${item.property} ${item.home} ${item.make} ${item.colour}`.toLowerCase().includes(search.toLowerCase())
   ), [vehicles, zone, search])
 
   const visibleBuildingApprovals = canReviewBuildings ? buildingApprovalItems : []
@@ -1644,124 +1666,63 @@ function App() {
     }
 
     if (modal === 'Vehicle') {
-      if (!form.plate?.trim()) {
-        return notify('Enter the vehicle plate number.')
-      }
-      if (!form.owner?.trim()) {
-        return notify('Enter the vehicle owner name.')
-      }
-      if (!form.property?.trim()) {
-        return notify('Enter the property code.')
-      }
-      if (!supabase) {
-        return notify('Supabase is not configured. Vehicle was not saved.')
-      }
+      const plate = String(form.plate || '').trim().toUpperCase().replace(/\s+/g, '-')
+      const propertyRow = properties.find(item => item.code === form.property)
+      const residentRow = residents.find(item => item.id === form.residentId)
+      if (!propertyRow) return notify('Choose the home this vehicle belongs to.')
+      if (!residentRow) return notify('Choose the resident who drives this vehicle.')
+      if (!/^[A-Z0-9-]{4,12}$/.test(plate)) return notify('Enter a valid plate number, e.g. KJA-123-XY.')
+      if (!supabase) return notify('Supabase is not configured. Vehicle was not saved.')
 
-      const { data: userData, error: userError } =
-        await supabase.auth.getUser()
-
+      const { data: userData, error: userError } = await supabase.auth.getUser()
       if (userError || !userData.user) {
         return notify('Your session could not be verified. Please sign in again.')
       }
 
-      const { data: zoneRow, error: zoneError } = await supabase
-        .from('zones')
-        .select('id, name')
-        .eq('name', selectedZone)
-        .single()
-
-      if (zoneError || !zoneRow) {
-        return notify('Could not find the selected zone in Supabase.')
-      }
-
-      const { data: propertyRow, error: propertyError } = await supabase
-        .from('properties')
-        .select('id, property_code, zone_id')
-        .eq('property_code', form.property.trim())
-        .eq('zone_id', zoneRow.id)
-        .single()
-
-      if (propertyError || !propertyRow) {
-        return notify('Property not found in the selected zone. Check its property code.')
-      }
-
-      const { data: residentRows, error: residentError } = await supabase
-        .from('residents')
-        .select('id, full_name')
-        .eq('property_id', propertyRow.id)
-        .eq('zone_id', zoneRow.id)
-
-      if (residentError) {
-        return notify(`Could not verify the vehicle owner: ${residentError.message}`)
-      }
-
-      const normalizeResidentName = value =>
-        String(value || '').trim().replace(/\s+/g, ' ').toLowerCase()
-
-      const matchingResidents = (residentRows || []).filter(
-        resident => normalizeResidentName(resident.full_name) ===
-          normalizeResidentName(form.owner)
-      )
-
-      if (matchingResidents.length === 0) {
-        const visibleNames = (residentRows || [])
-          .map(resident => resident.full_name)
-          .filter(Boolean)
-
-        if (visibleNames.length === 0) {
-          return notify('No residents are visible under this property and zone. Check resident access and the saved property assignment.')
-        }
-
-        return notify(`Owner name did not match. Residents visible under this property: ${visibleNames.join(', ')}`)
-      }
-
-      if (matchingResidents.length > 1) {
-        return notify('More than one resident has this name under the property. Please resolve the duplicate names before registering the vehicle.')
-      }
-
-      const residentRow = matchingResidents[0]
-
-      const vehicleTypes = {
-        'Car': 'car',
-        'SUV': 'suv',
-        'Motorcycle': 'motorcycle',
-        'Van': 'van',
-        'Bus': 'bus',
-        'Truck': 'truck',
-        'Other': 'other'
-      }
+      const vehicleTypes = { Car: 'car', SUV: 'suv', Motorcycle: 'motorcycle', Van: 'van', Bus: 'bus', Truck: 'truck', Other: 'other' }
 
       const { data: savedVehicle, error: saveError } = await supabase
         .from('vehicles')
         .insert({
-          zone_id: zoneRow.id,
+          zone_id: propertyRow.zoneId,
           resident_id: residentRow.id,
-          plate_number: form.plate.trim().toUpperCase(),
+          plate_number: plate,
           vehicle_type: vehicleTypes[form.type || 'Car'] || 'car',
+          make: form.make?.trim() || null,
+          colour: form.colour?.trim() || null,
           status: 'draft',
           created_by: userData.user.id
         })
-        .select('id, zone_id, resident_id, plate_number, vehicle_type, status, qr_token')
+        .select('id, zone_id, resident_id, plate_number, vehicle_type, make, colour, status, qr_token')
         .single()
 
       if (saveError || !savedVehicle) {
-        return notify(`Vehicle was not saved to Supabase: ${saveError?.message || 'No record returned'}`)
+        const duplicate = /duplicate|unique/i.test(saveError?.message || '')
+        return notify(duplicate ? `${plate} is already registered in this zone.` : `Vehicle was not saved: ${saveError?.message || 'No record returned'}`)
       }
 
+      const building = buildingsById[propertyRow.buildingId]
       setVehicles(old => [{
         id: savedVehicle.id,
         plate: savedVehicle.plate_number,
-        owner: residentRow.full_name,
-        property: propertyRow.property_code,
-        zone: zoneRow.name,
+        owner: residentRow.name,
+        ownerRole: residentRow.role,
+        property: propertyRow.code,
+        home: buildingAddress(building, propertyRow.unitLabel) || propertyRow.address,
+        buildingCode: building?.code || '',
+        zone: propertyRow.zone,
         type: form.type || 'Car',
-        status: savedVehicle.status === 'draft' ? 'Pending' : savedVehicle.status,
+        make: savedVehicle.make || '',
+        colour: savedVehicle.colour || '',
+        status: 'Pending',
+        rawStatus: savedVehicle.status,
+        zoneId: savedVehicle.zone_id,
         qrToken: savedVehicle.qr_token
       }, ...old.filter(item => item.id !== savedVehicle.id)])
 
       setModal('')
       setForm({})
-      notify('Vehicle saved to Supabase successfully.')
+      notify(`${plate} registered to ${residentRow.name}. They use their normal gate pass to drive in.`)
       return
     }
 
@@ -2138,8 +2099,27 @@ function App() {
   const buildingFormSetting = censusSettings.find(item => item.zone_id === buildingFormZone?.id)
   const buildingFormStreet = availableStreets.find(item => item.id === buildingFormSetting?.active_street_id)
 
+  // On phones: swipe right from the left edge to open the menu, swipe left to close it.
+  function onShellTouchStart(event) {
+    if (window.innerWidth > 700) return
+    const point = event.touches[0]
+    if (!mobileMenu && point.clientX > 28) return
+    menuSwipe.current = { x: point.clientX, y: point.clientY }
+  }
+
+  function onShellTouchEnd(event) {
+    const start = menuSwipe.current
+    menuSwipe.current = null
+    if (!start) return
+    const point = event.changedTouches[0]
+    const dx = point.clientX - start.x
+    if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(point.clientY - start.y) * 1.5) return
+    if (dx > 0 && !mobileMenu) setMobileMenu(true)
+    if (dx < 0 && mobileMenu) setMobileMenu(false)
+  }
+
   return (
-    <div className="app-shell">
+    <div className="app-shell" onTouchStart={onShellTouchStart} onTouchEnd={onShellTouchEnd}>
       {mobileMenu && <button className="mobile-scrim" aria-label="Close menu" onClick={() => setMobileMenu(false)} />}
       <aside className={`sidebar ${mobileMenu ? 'sidebar-open' : ''}`}>
         <div className="brand">
@@ -2159,7 +2139,8 @@ function App() {
         </div>
         <div className="sidebar-bottom">
           <div className={`demo-banner ${isOnline ? '' : 'is-offline'}`}><span className="status-dot" /><div><strong>{isOnline ? 'Connected' : 'Offline'}</strong><span>{isOnline ? 'Records are saved to the estate database' : 'Changes need an internet connection'}</span></div></div>
-          <div className="profile"><div className="avatar">{currentInitials}</div><div><strong>{currentFullName || "Signed-in user"}</strong><span>{currentRoleLabel}</span></div><button type="button" className="profile-logout" aria-label="Sign out" title="Sign out" onClick={handleSignOut}><LogOut size={16} /></button></div>
+          <div className="profile"><div className="avatar">{currentInitials}</div><div><strong>{currentFullName || "Signed-in user"}</strong><span>{currentRoleLabel}</span></div></div>
+          <button type="button" className="sidebar-signout" onClick={handleSignOut}><LogOut size={16} /> Sign out</button>
         </div>
       </aside>
 
@@ -2170,7 +2151,8 @@ function App() {
           <div className="topbar-right">
             <div className={`sync-indicator ${isOnline ? '' : 'is-offline'}`}><span className="status-dot" /> {isOnline ? 'Live data' : 'Offline'}</div>
             <NotificationBell profileId={profile?.id} onOpenLink={link => { if (!isSecurity && link !== 'Gate Check') setPage(link); setMobileMenu(false) }} />
-            <div className="top-avatar">{currentInitials}</div>
+            <div className="top-avatar" title={currentFullName || ''}>{currentInitials}</div>
+            <button type="button" className="signout-button" onClick={handleSignOut}><LogOut size={16} /><span>Sign out</span></button>
           </div>
         </header>
 
@@ -2181,7 +2163,7 @@ function App() {
           </div>
         )}
 
-        <div className="content">
+        <div className="content" key={page}>
           <div className="page-heading">
             <div><div className="eyebrow"><MapPin size={13} /> IREPO RESIDENTIAL ESTATE</div><h1>{pageTitle}</h1><p>{headingDescription}</p></div>
             <div className="heading-actions">
@@ -2427,7 +2409,7 @@ function App() {
                   </div>}
           </section>}
 
-          {page === 'Vehicles' && <section className="panel data-panel"><div className="panel-heading"><div><h2>Vehicle register</h2><p>{filteredVehicles.length} registered vehicles</p></div></div><div className="table-scroll"><table><thead><tr><th>NUMBER PLATE</th><th>OWNER</th><th>PROPERTY</th><th>ZONE</th><th>TYPE</th><th>STATUS</th><th>QR</th></tr></thead><tbody>{filteredVehicles.map(v => <tr key={v.id}><td className="plate-cell">{v.plate}</td><td>{v.owner}</td><td className="code-cell">{v.property}</td><td>{v.zone}</td><td>{v.type}</td><td><Status value={v.status} /></td><td><button className="icon-button small-icon" onClick={() => notify('Live QR token generation is planned for the security module.')} aria-label="QR code"><QrCode size={17} /></button></td></tr>)}</tbody></table>{filteredVehicles.length === 0 && <Empty />}</div></section>}
+          {page === 'Vehicles' && <section className="panel data-panel"><div className="panel-heading"><div><h2>Vehicle register</h2><p>{filteredVehicles.length} registered vehicles · drivers use their own gate pass, and the gate sees these plates when it is checked</p></div></div><div className="table-scroll"><table><thead><tr><th>NUMBER PLATE</th><th>VEHICLE</th><th>DRIVER / OWNER</th><th>HOME</th><th>BUILDING</th><th>STATUS</th></tr></thead><tbody>{filteredVehicles.map(v => <tr key={v.id}><td><span className="plate-chip">{v.plate}</span></td><td><strong className="cell-main">{[v.colour, v.make].filter(Boolean).join(' ') || v.type}</strong><small className="cell-sub">{v.type}</small></td><td><strong className="cell-main">{v.owner}</strong>{v.ownerRole && <small className="cell-sub">{v.ownerRole}</small>}</td><td><span className="cell-main">{v.home || '—'}</span><small className="cell-sub code-cell">{v.property}</small></td><td className="code-cell">{v.buildingCode || <span className="muted-cell">No building</span>}</td><td><Status value={v.status} /></td></tr>)}</tbody></table>{filteredVehicles.length === 0 && <Empty />}</div></section>}
 
           {page === 'Staff & Security' && <section className="panel data-panel"><div className="panel-heading"><div><h2>Estate staff directory</h2><p>{filteredStaff.length} staff members found</p></div></div><div className="staff-filters">
             <label>
@@ -2594,7 +2576,7 @@ function App() {
 
           {page === 'Access Logs' && <Suspense fallback={pageLoading}><AccessLogs /></Suspense>}
 
-          <footer className="footer"><span>© 2026 Irepo Estate Management</span><span>Estate Census & Security System <span className="footer-separator">·</span> Stage 1</span></footer>
+          <footer className="footer"><span>© {new Date().getFullYear()} Irepo Estate Management · Estate Census & Security System</span><MadeBy /></footer>
         </div>
       </main>
 
@@ -2820,12 +2802,22 @@ function App() {
             <textarea placeholder="Optional household notes" value={form.notes || ''} onChange={e => setForm({ ...form, notes: e.target.value })} />
           </label>
         </>}
-        {modal === 'Vehicle' && <>
-          <label>Vehicle number plate *<input required autoFocus placeholder="e.g. ABC-123-XY" value={form.plate || ''} onChange={e => setForm({ ...form, plate: e.target.value })} /></label>
-          <label>Owner name *<input required placeholder="Vehicle owner" value={form.owner || ''} onChange={e => setForm({ ...form, owner: e.target.value })} /></label>
-          <label>Vehicle type<select value={form.type || 'Car'} onChange={e => setForm({ ...form, type: e.target.value })}>{['Car', 'SUV', 'Motorcycle', 'Van', 'Bus', 'Truck', 'Other'].map(t => <option key={t}>{t}</option>)}</select></label>
-          <label>Property code<input placeholder="e.g. IRE-A-0001" value={form.property || ''} onChange={e => setForm({ ...form, property: e.target.value })} /></label>
-        </>}
+        {modal === 'Vehicle' && (() => {
+          const homes = properties.filter(item => item.zone === form.zone)
+          const chosenHome = homes.find(item => item.code === form.property)
+          const people = chosenHome ? residents.filter(item => item.property === chosenHome.code && item.rawStatus !== 'rejected') : []
+          const building = chosenHome ? buildingsById[chosenHome.buildingId] : null
+          return <>
+            <label>Home *<select required autoFocus value={form.property || ''} onChange={e => setForm({ ...form, property: e.target.value, residentId: '' })}><option value="">Select the home</option>{homes.map(item => <option key={item.id} value={item.code}>{item.code} — {buildingAddress(buildingsById[item.buildingId], item.unitLabel) || item.address}</option>)}</select>{building && <small>Building {building.code}{building.name ? ` · ${building.name}` : ''}</small>}</label>
+            <label>Driver / owner *<select required disabled={!chosenHome} value={form.residentId || ''} onChange={e => setForm({ ...form, residentId: e.target.value })}><option value="">{chosenHome ? (people.length ? 'Select the resident' : 'No residents in this home yet') : 'Choose the home first'}</option>{people.map(item => <option key={item.id} value={item.id}>{item.name} · {item.role}</option>)}</select><small>The car is linked to this person. They drive in with their normal gate pass.</small></label>
+            <label>Number plate *<input required placeholder="e.g. KJA-123-XY" value={form.plate || ''} onChange={e => setForm({ ...form, plate: e.target.value.toUpperCase() })} className="plate-input" /></label>
+            <div className="form-row">
+              <label>Type<select value={form.type || 'Car'} onChange={e => setForm({ ...form, type: e.target.value })}>{['Car', 'SUV', 'Motorcycle', 'Van', 'Bus', 'Truck', 'Other'].map(t => <option key={t}>{t}</option>)}</select></label>
+              <label>Colour<input placeholder="e.g. Silver" value={form.colour || ''} onChange={e => setForm({ ...form, colour: e.target.value })} /></label>
+            </div>
+            <label>Make and model<input placeholder="e.g. Toyota Camry" value={form.make || ''} onChange={e => setForm({ ...form, make: e.target.value })} /></label>
+          </>
+        })()}
         {modal === 'Staff member' && <>
           <label>Full name *<input required autoFocus placeholder="Staff member name" value={form.name || ''} onChange={e => setForm({ ...form, name: e.target.value })} /></label>
           <label>Staff entry type

@@ -1,7 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CheckCircle2, CloudOff, RefreshCw, ShieldAlert, ShieldCheck, Wifi } from 'lucide-react'
+import { Car, CheckCircle2, CloudOff, RefreshCw, ShieldAlert, ShieldCheck, Wifi } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { checkOffline, getPack, getQueue, isNetworkError, refreshPack, syncQueue } from '../lib/offlineGate'
+
+const vehicleTypeLabels = { car: 'Car', suv: 'SUV', motorcycle: 'Motorcycle', van: 'Van', bus: 'Bus', truck: 'Truck', other: 'Vehicle' }
+
+function GateVehicles({ vehicles, isVisitor, atVehicleGate }) {
+  const list = Array.isArray(vehicles) ? vehicles : []
+  if (!list.length) {
+    if (!atVehicleGate) return null
+    return <p className="gate-vehicles-empty"><Car size={14} /> {isVisitor ? 'The host did not give a car plate for this visitor.' : 'No car registered to this resident. Check with the estate office before letting a car in.'}</p>
+  }
+  return (
+    <div className="gate-vehicles">
+      <h4><Car size={14} /> {isVisitor ? 'Visitor’s car' : list.length > 1 ? `Registered cars (${list.length})` : 'Registered car'}</h4>
+      <ul>
+        {list.map(vehicle => (
+          <li key={vehicle.plate}>
+            <span className="gate-plate">{vehicle.plate}</span>
+            <small>{isVisitor ? 'Plate given by the host' : [vehicle.colour, vehicle.make, vehicleTypeLabels[vehicle.type] || vehicle.type].filter(Boolean).join(' · ')}</small>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
 
 const roleLabels = {
   landlord: 'Landlord',
@@ -125,7 +148,7 @@ export default function GateCheck({ officerName }) {
     }
 
     setChecking(false)
-    setResult(outcome)
+    setResult({ ...outcome, gate_type: gateType })
     setCode('')
     if (!outcome.offline) setRecentRefresh(value => value + 1)
     inputRef.current?.focus()
@@ -217,6 +240,7 @@ export default function GateCheck({ officerName }) {
                 <dt>Zone</dt><dd>{result.zone_name}</dd>
               </dl>
             )}
+            {result.resident_name && <GateVehicles vehicles={result.vehicles} isVisitor={isVisitor} atVehicleGate={result.gate_type === 'vehicle'} />}
           </div>
         </div>
       )}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import {
   AlertCircle, Building2, Car, CheckCircle2, Clock, Copy, History, House, LogIn, LogOut,
@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useProfile } from '../lib/profile'
+import MadeBy from './MadeBy'
 import NotificationBell from './NotificationBell'
 import { forgetThisDevice } from '../lib/push'
 import './ResidentPortal.css'
@@ -97,6 +98,8 @@ export default function ResidentPortal({ initialTab = 'pass' }) {
   const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get('tab') || initialTab || 'pass')
   const [toast, setToast] = useState('')
   const [reload, setReload] = useState(0)
+  const [slide, setSlide] = useState('')
+  const touch = useRef(null)
 
   const notify = useCallback(message => {
     setToast(message)
@@ -141,6 +144,33 @@ export default function ResidentPortal({ initialTab = 'pass' }) {
     ...(isLandlord ? [{ id: 'buildings', label: 'My tenants', icon: Users }] : [])
   ]
 
+  function goToTab(next) {
+    if (next === tab) return
+    const order = tabs.map(item => item.id)
+    setSlide(order.indexOf(next) > order.indexOf(tab) ? 'from-right' : 'from-left')
+    setTab(next)
+  }
+
+  // Swipe left or right on the page to move between tabs (phones).
+  function onTouchStart(event) {
+    if (event.target.closest('input, textarea, select, .rp-no-swipe')) return
+    const point = event.touches[0]
+    touch.current = { x: point.clientX, y: point.clientY, at: Date.now() }
+  }
+
+  function onTouchEnd(event) {
+    const start = touch.current
+    touch.current = null
+    if (!start) return
+    const point = event.changedTouches[0]
+    const dx = point.clientX - start.x
+    const dy = point.clientY - start.y
+    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.6 || Date.now() - start.at > 700) return
+    const order = tabs.map(item => item.id)
+    const next = order[order.indexOf(tab) + (dx < 0 ? 1 : -1)]
+    if (next) goToTab(next)
+  }
+
   return (
     <div className="rp">
       <header className="rp-header">
@@ -152,11 +182,11 @@ export default function ResidentPortal({ initialTab = 'pass' }) {
           <NotificationBell
             profileId={profile?.id}
             onNew={refresh}
-            onOpenLink={link => setTab(['pass', 'visitors', 'history', 'home', 'buildings'].includes(link) ? link : 'pass')}
+            onOpenLink={link => goToTab(['pass', 'visitors', 'history', 'home', 'buildings'].includes(link) ? link : 'pass')}
           />
           <div className="rp-avatar" aria-hidden="true">{initials}</div>
-          <button type="button" className="rp-icon-button" onClick={async () => { await forgetThisDevice(); supabase.auth.signOut() }} aria-label="Sign out" title="Sign out">
-            <LogOut size={18} />
+          <button type="button" className="rp-signout" onClick={async () => { await forgetThisDevice(); supabase.auth.signOut() }}>
+            <LogOut size={16} /><span>Sign out</span>
           </button>
         </div>
       </header>
@@ -169,7 +199,7 @@ export default function ResidentPortal({ initialTab = 'pass' }) {
 
         <nav className="rp-tabs" aria-label="Portal sections">
           {tabs.map(({ id, label, icon: Icon }) => (
-            <button key={id} type="button" className={tab === id ? 'active' : ''} aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>
+            <button key={id} type="button" className={tab === id ? 'active' : ''} aria-current={tab === id ? 'page' : undefined} onClick={() => goToTab(id)}>
               <Icon size={17} /> {label}
             </button>
           ))}
@@ -190,14 +220,19 @@ export default function ResidentPortal({ initialTab = 'pass' }) {
             <span>Contact your zone office.</span>
           </div>
         ) : (
-          <>
+          <div key={tab} className={`rp-panel ${slide}`} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
             {tab === 'pass' && <PassTab homes={homes} />}
             {tab === 'visitors' && <VisitorsTab homes={approvedHomes} visitors={data.visitors || []} onChanged={refresh} notify={notify} />}
             {tab === 'history' && <HistoryTab entries={data.gate_history || []} />}
             {tab === 'home' && <HomeTab homes={homes} />}
             {tab === 'buildings' && isLandlord && <BuildingsTab properties={data.landlord_properties} />}
-          </>
+            <p className="rp-swipe-hint">Swipe left or right to switch tabs</p>
+          </div>
         )}
+        <footer className="rp-footer">
+          <span>© {new Date().getFullYear()} Irepo Estate</span>
+          <MadeBy />
+        </footer>
       </main>
 
       {toast && <div className="rp-toast" role="status"><CheckCircle2 size={17} /> {toast}</div>}

@@ -3,6 +3,7 @@ import { hasStoredSession, offlineProfileFor, rememberOfflineProfile } from './l
 import { supabase } from './lib/supabase';
 import { ProfileContext } from './lib/profile';
 import { normalizePhone } from './lib/phone';
+import MadeBy from './components/MadeBy';
 import {
   AlertCircle, ArrowLeft, Building2, CheckCircle2, ClipboardCheck,
   Eye, EyeOff, KeyRound, Phone, ShieldCheck, Ticket, Users,
@@ -128,7 +129,10 @@ function AuthShell({ children }) {
           <strong>Irepo Estate</strong>
         </div>
         <div className="auth-card">{children}</div>
-        <p className="auth-footer">© {new Date().getFullYear()} Irepo Estate · Need help? Contact the estate office.</p>
+        <div className="auth-footer">
+          <p>© {new Date().getFullYear()} Irepo Estate · Need help? Contact the estate office.</p>
+          <MadeBy />
+        </div>
       </section>
     </main>
   );

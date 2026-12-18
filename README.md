@@ -163,3 +163,10 @@ schema. Refresh it after schema changes with:
 - Security officers check codes on their dashboard; every check is written to
   `gate_access_logs` and shown on the Access Logs page.
 - Database side: `supabase/migrations/20261215120000_add_resident_access_codes.sql`.
+
+### Vehicles at the gate
+
+- There is no separate vehicle code. Drivers use their normal gate pass.
+- Each vehicle is registered to a resident and their home: Vehicles page → Add vehicle → choose the home, then the driver, then plate, type, colour and make.
+- When security checks a pass, the result lists that resident's registered cars (plate, colour, make, type), so the guard can match the car at the vehicle gate. A visitor code shows the plate the host gave, if any. The offline gate list carries the same details.
+- Database side: `supabase/migrations/20261218220000_gate_shows_vehicles.sql`.

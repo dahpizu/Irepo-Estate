@@ -94,13 +94,14 @@ export async function checkOffline(rawCode, gateType, direction) {
     const visitor = resident ? null : pack.visitors.find(item => item[0] === hash)
 
     if (resident) {
-      const [, name, type, address, propertyCode, zone] = resident
+      const [, name, type, address, propertyCode, zone, cars = []] = resident
       result = {
         decision: 'allowed', reason: 'Valid resident code', entry_type: 'resident',
-        resident_name: name, resident_role: type, property_address: address, property_code: propertyCode, zone_name: zone
+        resident_name: name, resident_role: type, property_address: address, property_code: propertyCode, zone_name: zone,
+        vehicles: cars.map(([plate, vehicleType, make, colour]) => ({ plate, type: vehicleType, make, colour }))
       }
     } else if (visitor) {
-      const [, name, party, singleUse, status, from, until, host, address, propertyCode, zone] = visitor
+      const [, name, party, singleUse, status, from, until, host, address, propertyCode, zone, plate] = visitor
       const usedHere = getQueue().some(item => item.hash === hash && item.direction === 'entry' && item.result === 'allowed')
       const used = status === 'used' || (singleUse && usedHere)
       let decision = 'allowed'
@@ -111,7 +112,8 @@ export async function checkOffline(rawCode, gateType, direction) {
       else if (now < new Date(from)) [decision, reason] = ['denied', 'Visitor code is not valid yet']
       result = {
         decision, reason, entry_type: 'visitor', resident_name: name, party_size: party, host_name: host,
-        property_address: address, property_code: propertyCode, zone_name: zone, valid_until: until
+        property_address: address, property_code: propertyCode, zone_name: zone, valid_until: until,
+        vehicles: plate ? [{ plate, type: 'visitor' }] : []
       }
     } else {
       result = { decision: 'denied', reason: 'Code not recognised (offline list)' }
