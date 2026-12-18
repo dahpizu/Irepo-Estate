@@ -210,3 +210,9 @@
 
 .gc-layer { font-family: 'DM Sans', system-ui, sans-serif; }
 .gc-car { display: grid; grid-template-columns: auto 1fr; }
+
+/* Language switch */
+.gc-lang { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 5px; border-radius: 14px; background: #e6eaf0; }
+.gc-lang button { height: 40px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font: 700 14px 'DM Sans', sans-serif; transition: background-color .18s, color .18s; }
+.gc-lang button.active { background: #fff; color: var(--brand); box-shadow: 0 1px 2px rgba(16, 30, 50, .1), 0 4px 10px -4px rgba(16, 30, 50, .2); }
+.gc-choice button span, .gc-big span { text-align: center; line-height: 1.1; }

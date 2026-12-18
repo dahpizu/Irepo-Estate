@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   Camera, Car, Check, CircleCheck, CircleX, CloudOff, Delete, Flashlight, FlashlightOff,
@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { checkOffline, getPack, getQueue, isNetworkError, refreshPack, syncQueue } from '../lib/offlineGate'
+import { GATE_LANGUAGES, gateWords, speakFor, translateReason } from '../lib/gateLanguage'
 import './GateCheck.css'
 
 // Only these characters are ever used in a code, so the keypad shows nothing else.
@@ -15,15 +16,15 @@ const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'.split('')
 const CODE_LENGTH = 6
 const CODE_PATTERN = /^[2-9A-HJ-NP-Z]{6}$|^[2-9A-HJ-NP-Z]{8}$/
 
-const roleLabels = {
-  landlord: 'Landlord',
-  tenant: 'Tenant',
-  owner: 'Shop owner',
-  family_member: 'Resident',
-  staff: 'Staff',
-  other: 'Resident'
-}
+const roleKeys = { landlord: 'landlord', tenant: 'tenant', owner: 'owner' }
 const vehicleTypeLabels = { car: 'Car', suv: 'SUV', motorcycle: 'Motorcycle', van: 'Van', bus: 'Bus', truck: 'Truck', other: 'Vehicle' }
+
+// Notes look like "Valid resident code" or "Name: Visitor leaving"; translate the reason part.
+function translateNote(note, words) {
+  const text = String(note || '').replace(/ · checked offline$/, '')
+  const split = text.lastIndexOf(': ')
+  return split > 0 ? `${text.slice(0, split)}: ${translateReason(text.slice(split + 2), words)}` : translateReason(text, words)
+}
 
 function cleanCode(value) {
   return String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
@@ -64,7 +65,7 @@ function beep(ok) {
   }
 }
 
-function announce(result, soundOn) {
+function announce(result, soundOn, language) {
   const ok = result.decision === 'allowed'
   navigator.vibrate?.(ok ? [80] : [250, 120, 250])
   if (!soundOn) return
@@ -72,11 +73,10 @@ function announce(result, soundOn) {
   try {
     if (!window.speechSynthesis) return
     window.speechSynthesis.cancel()
-    const people = result.party_size > 1 ? `. ${result.party_size} people` : ''
-    const words = ok
-      ? (result.direction === 'exit' ? 'O K. Let out' : `Let in${people}`)
-      : 'Stop. Do not let in'
-    const speech = new SpeechSynthesisUtterance(words)
+    const key = ok ? (result.direction === 'exit' ? 'letOut' : 'letIn') : 'stop'
+    const { text, voice } = speakFor(language, key, result.party_size || 1)
+    const speech = new SpeechSynthesisUtterance(text)
+    if (voice) { speech.voice = voice; speech.lang = voice.lang }
     speech.rate = 0.95
     window.setTimeout(() => window.speechSynthesis.speak(speech), 380)
   } catch {
@@ -86,7 +86,7 @@ function announce(result, soundOn) {
 
 // ---- Camera scanner: uses the phone's built-in QR reader when it has one,
 // otherwise a small QR library that is only downloaded when needed.
-function QrScanner({ onCode, onClose }) {
+function QrScanner({ onCode, onClose, words }) {
   const videoRef = useRef(null)
   const [problem, setProblem] = useState('')
   const [torch, setTorch] = useState(null) // null = not available
@@ -104,7 +104,7 @@ function QrScanner({ onCode, onClose }) {
 
     async function start() {
       if (!navigator.mediaDevices?.getUserMedia) {
-        setProblem('This phone cannot open the camera here. Use TYPE CODE instead.')
+        setProblem(words.cameraFailed)
         return
       }
       try {
@@ -113,9 +113,7 @@ function QrScanner({ onCode, onClose }) {
           audio: false
         })
       } catch (error) {
-        setProblem(error?.name === 'NotAllowedError'
-          ? 'Camera permission was refused. Allow the camera for this site in the phone settings, or use TYPE CODE.'
-          : 'The camera could not start. Use TYPE CODE instead.')
+        setProblem(error?.name === 'NotAllowedError' ? words.cameraRefused : words.cameraFailed)
         return
       }
       if (stopped) { stream.getTracks().forEach(track => track.stop()); return }
@@ -175,7 +173,7 @@ function QrScanner({ onCode, onClose }) {
       cancelAnimationFrame(frame)
       stream?.getTracks().forEach(track => track.stop())
     }
-  }, [onCode])
+  }, [onCode, words])
 
   async function toggleTorch() {
     const next = !torch
@@ -191,7 +189,7 @@ function QrScanner({ onCode, onClose }) {
     <div className="gc-scanner" role="dialog" aria-label="Scan a code">
       <video ref={videoRef} playsInline muted />
       <div className="gc-scan-frame" aria-hidden="true"><span /><i /></div>
-      <p className="gc-scan-hint">{problem || 'Point the camera at the QR code'}</p>
+      <p className="gc-scan-hint">{problem || words.pointCamera}</p>
       <div className="gc-scan-actions">
         {torch !== null && (
           <button type="button" className="gc-round" onClick={toggleTorch} aria-label={torch ? 'Torch off' : 'Torch on'}>
@@ -207,7 +205,7 @@ function QrScanner({ onCode, onClose }) {
 }
 
 // ---- Big on-screen keypad with only the characters a code can contain.
-function CodePad({ value, onChange, onSubmit, onClose }) {
+function CodePad({ value, onChange, onSubmit, onClose, words }) {
   useEffect(() => {
     function onKey(event) {
       if (event.key === 'Backspace') { onChange(value.slice(0, -1)); event.preventDefault() }
@@ -249,7 +247,7 @@ function CodePad({ value, onChange, onSubmit, onClose }) {
           <Delete size={30} />
         </button>
         <button type="button" className="gc-go" onClick={() => onSubmit(value)} disabled={value.length < CODE_LENGTH}>
-          <Check size={30} strokeWidth={3} /> CHECK
+          <Check size={30} strokeWidth={3} /> {words.check}
         </button>
       </div>
     </div>
@@ -257,7 +255,7 @@ function CodePad({ value, onChange, onSubmit, onClose }) {
 }
 
 // ---- Full-screen answer: colour, big symbol and the key facts.
-function GateAnswer({ result, onScan, onDone }) {
+function GateAnswer({ result, onScan, onDone, words }) {
   const ok = result.decision === 'allowed'
   const isVisitor = result.entry_type === 'visitor'
   const vehicles = Array.isArray(result.vehicles) ? result.vehicles : []
@@ -269,9 +267,9 @@ function GateAnswer({ result, onScan, onDone }) {
     <div className={`gc-answer ${ok ? 'ok' : 'stop'}`} role="alertdialog" aria-live="assertive">
       <div className="gc-answer-head">
         <div className="gc-answer-icon">{ok ? <CircleCheck size={92} strokeWidth={2.2} /> : <CircleX size={92} strokeWidth={2.2} />}</div>
-        <h2>{ok ? (result.direction === 'exit' ? 'OK — LET OUT' : 'LET IN') : 'STOP'}</h2>
-        <p>{ok ? result.reason : `Do not let in · ${result.reason}`}</p>
-        {result.offline && <em className="gc-offline-tag"><CloudOff size={14} /> Checked without internet</em>}
+        <h2>{ok ? (result.direction === 'exit' ? words.letOut : words.letIn) : words.stop}</h2>
+        <p>{ok ? translateReason(result.reason, words) : `${words.doNotLetIn} · ${translateReason(result.reason, words)}`}</p>
+        {result.offline && <em className="gc-offline-tag"><CloudOff size={14} /> {words.offlineChecked}</em>}
       </div>
 
       {result.resident_name && (
@@ -279,7 +277,7 @@ function GateAnswer({ result, onScan, onDone }) {
           <div className="gc-who">
             <span className="gc-who-icon">{isVisitor ? (people > 1 ? <Users size={30} /> : <User size={30} />) : <House size={30} />}</span>
             <div>
-              <small>{isVisitor ? 'VISITOR' : (roleLabels[result.resident_role] || 'Resident').toUpperCase()}</small>
+              <small>{isVisitor ? words.visitor : words[roleKeys[result.resident_role] || 'resident']}</small>
               <strong>{result.resident_name}</strong>
             </div>
           </div>
@@ -287,14 +285,14 @@ function GateAnswer({ result, onScan, onDone }) {
           {isVisitor && people > 1 && (
             <div className="gc-people" aria-label={`${people} people`}>
               <div>{Array.from({ length: people }, (_, index) => <User key={index} size={26} />)}</div>
-              <strong>{result.party_size} people</strong>
+              <strong>{result.party_size} {words.people}</strong>
             </div>
           )}
 
           <div className="gc-where">
             <House size={20} />
             <span>
-              {isVisitor && result.host_name && <><b>Visiting {result.host_name}</b><br /></>}
+              {isVisitor && result.host_name && <><b>{words.visiting} {result.host_name}</b><br /></>}
               {result.property_address}
               {result.zone_name && <small> · {result.zone_name}</small>}
             </span>
@@ -302,25 +300,25 @@ function GateAnswer({ result, onScan, onDone }) {
 
           {vehicles.length > 0 && (
             <div className="gc-cars">
-              <small><Car size={16} /> {isVisitor ? 'CAR' : vehicles.length > 1 ? `${vehicles.length} CARS` : 'CAR'}</small>
+              <small><Car size={16} /> {vehicles.length > 1 ? `${vehicles.length} ${words.cars}` : words.car}</small>
               {vehicles.map(vehicle => (
                 <div key={vehicle.plate} className="gc-car">
                   <span className="gc-plate">{vehicle.plate}</span>
-                  <span>{isVisitor ? 'Plate given by host' : [vehicle.colour, vehicle.make || vehicleTypeLabels[vehicle.type]].filter(Boolean).join(' ')}</span>
+                  <span>{isVisitor ? words.plateFromHost : [vehicle.colour, vehicle.make || vehicleTypeLabels[vehicle.type]].filter(Boolean).join(' ')}</span>
                 </div>
               ))}
             </div>
           )}
 
           {carWarning && (
-            <div className="gc-car-warning"><TriangleAlert size={22} /> <span>No car registered. Check the car before opening.</span></div>
+            <div className="gc-car-warning"><TriangleAlert size={22} /> <span>{words.noCar}</span></div>
           )}
         </div>
       )}
 
       <div className="gc-answer-actions">
-        <button type="button" className="gc-answer-scan" onClick={onScan}><Camera size={26} /> SCAN NEXT</button>
-        <button type="button" className="gc-answer-done" onClick={onDone}><Check size={26} strokeWidth={3} /> DONE</button>
+        <button type="button" className="gc-answer-scan" onClick={onScan}><Camera size={26} /> {words.scanNext}</button>
+        <button type="button" className="gc-answer-done" onClick={onDone}><Check size={26} strokeWidth={3} /> {words.done}</button>
       </div>
     </div>
   )
@@ -341,13 +339,19 @@ export default function GateCheck({ officerName }) {
   const [queue, setQueue] = useState(() => getQueue())
   const [syncing, setSyncing] = useState(false)
   const [soundOn, setSoundOn] = useState(() => localStorage.getItem('irepo.gate.sound') !== 'off')
-  const settings = useRef({ gateType, direction, soundOn })
+  const [language, setLanguage] = useState(() => localStorage.getItem('irepo.gate.language') || 'en')
+  const words = useMemo(() => gateWords(language), [language])
+  const settings = useRef({ gateType, direction, soundOn, language })
 
   useEffect(() => {
-    settings.current = { gateType, direction, soundOn }
+    settings.current = { gateType, direction, soundOn, language }
     localStorage.setItem('irepo.gate.type', gateType)
     localStorage.setItem('irepo.gate.sound', soundOn ? 'on' : 'off')
-  }, [gateType, direction, soundOn])
+    localStorage.setItem('irepo.gate.language', language)
+  }, [gateType, direction, soundOn, language])
+
+  // Some phones load their voices late; ask once so speech is ready.
+  useEffect(() => { window.speechSynthesis?.getVoices?.() }, [])
 
   // Upload offline checks and refresh the offline list while online.
   const syncNow = useCallback(async () => {
@@ -398,7 +402,7 @@ export default function GateCheck({ officerName }) {
   }, [recentRefresh])
 
   const runCheck = useCallback(async rawCode => {
-    const { gateType: gate, direction: way, soundOn: sound } = settings.current
+    const { gateType: gate, direction: way, soundOn: sound, language: lang } = settings.current
     const value = cleanCode(rawCode)
     setError('')
 
@@ -406,7 +410,7 @@ export default function GateCheck({ officerName }) {
       const outcome = { decision: 'denied', reason: 'This is not an Irepo Estate code', gate_type: gate, direction: way }
       setResult(outcome)
       setMode('result')
-      announce(outcome, sound)
+      announce(outcome, sound, lang)
       return
     }
 
@@ -435,7 +439,7 @@ export default function GateCheck({ officerName }) {
     setResult(full)
     setCode('')
     setMode('result')
-    announce(full, sound)
+    announce(full, sound, lang)
     if (!outcome.offline) setRecentRefresh(n => n + 1)
   }, [])
 
@@ -456,50 +460,55 @@ export default function GateCheck({ officerName }) {
       <div className="gc-top">
         <button type="button" className={`gc-net ${online ? 'online' : 'offline'}`} onClick={syncNow} disabled={!online || syncing}>
           {online ? <Wifi size={18} /> : <CloudOff size={18} />}
-          <span>{online ? (syncing ? 'Updating…' : 'Online') : 'No internet — still works'}</span>
+          <span>{online ? (syncing ? words.updating : words.online) : words.offline}</span>
           {online && !syncing && <RefreshCw size={15} />}
         </button>
         <button type="button" className="gc-sound" onClick={() => setSoundOn(value => !value)} aria-label={soundOn ? 'Sound on' : 'Sound off'}>
           {soundOn ? <Volume2 size={22} /> : <VolumeX size={22} />}
         </button>
       </div>
-      <p className="gc-hello">Welcome, <b>{officerName || 'Security'}</b></p>
+      <div className="gc-lang" role="group" aria-label={words.language}>
+        {GATE_LANGUAGES.map(item => (
+          <button type="button" key={item.id} className={language === item.id ? 'active' : ''} onClick={() => setLanguage(item.id)} aria-pressed={language === item.id}>{item.label}</button>
+        ))}
+      </div>
+      <p className="gc-hello">{words.welcome}, <b>{officerName || 'Security'}</b></p>
 
       <div className="gc-choice" role="group" aria-label="In or out">
         <button type="button" className={`in ${direction === 'entry' ? 'active' : ''}`} onClick={() => setDirection('entry')} aria-pressed={direction === 'entry'}>
-          <LogIn size={34} /><span>IN</span>
+          <LogIn size={34} /><span>{words.in}</span>
         </button>
         <button type="button" className={`out ${direction === 'exit' ? 'active' : ''}`} onClick={() => setDirection('exit')} aria-pressed={direction === 'exit'}>
-          <LogOut size={34} /><span>OUT</span>
+          <LogOut size={34} /><span>{words.out}</span>
         </button>
       </div>
       <div className="gc-choice" role="group" aria-label="Walking or car">
         <button type="button" className={`walk ${gateType === 'pedestrian' ? 'active' : ''}`} onClick={() => setGateType('pedestrian')} aria-pressed={gateType === 'pedestrian'}>
-          <Footprints size={34} /><span>WALKING</span>
+          <Footprints size={34} /><span>{words.walking}</span>
         </button>
         <button type="button" className={`car ${gateType === 'vehicle' ? 'active' : ''}`} onClick={() => setGateType('vehicle')} aria-pressed={gateType === 'vehicle'}>
-          <Car size={34} /><span>CAR</span>
+          <Car size={34} /><span>{words.car}</span>
         </button>
       </div>
 
       <div className="gc-actions">
         <button type="button" className="gc-big scan" onClick={() => { setError(''); setMode('scan') }}>
           <Camera size={54} strokeWidth={1.8} />
-          <span>SCAN</span>
-          <small>Camera</small>
+          <span>{words.scan}</span>
+          <small>{words.camera}</small>
         </button>
         <button type="button" className="gc-big type" onClick={() => { setError(''); setCode(''); setMode('type') }}>
           <Keyboard size={54} strokeWidth={1.8} />
-          <span>TYPE CODE</span>
-          <small>6 letters/numbers</small>
+          <span>{words.type}</span>
+          <small>{words.typeHint}</small>
         </button>
       </div>
 
       {error && <div className="gc-error" role="alert"><TriangleAlert size={22} /> {error}</div>}
 
       <div className="gc-recent">
-        <h3>Last checks</h3>
-        {checks.length === 0 ? <p className="gc-empty">No checks yet.</p> : (
+        <h3>{words.lastChecks}</h3>
+        {checks.length === 0 ? <p className="gc-empty">{words.noChecks}</p> : (
           <ul>
             {checks.map(item => (
               <li key={item.id} className={item.ok ? 'ok' : 'bad'}>
@@ -509,7 +518,7 @@ export default function GateCheck({ officerName }) {
                   {item.gate === 'vehicle' ? <Car size={15} /> : <Footprints size={15} />}
                   {formatTime(item.at)}
                 </span>
-                <span className="gc-recent-text">{item.text}{item.waiting && <em> · waiting to upload</em>}</span>
+                <span className="gc-recent-text">{translateNote(item.text, words)}{item.waiting && <em> · {words.waiting}</em>}</span>
               </li>
             ))}
           </ul>
@@ -522,13 +531,13 @@ export default function GateCheck({ officerName }) {
 
       {mode !== 'home' && createPortal(
         <div className="gc-layer">
-        {mode === 'scan' && <QrScanner onCode={onScanned} onClose={closeOverlay} />}
-        {mode === 'type' && <CodePad value={code} onChange={updateCode} onSubmit={runCheck} onClose={closeOverlay} />}
+        {mode === 'scan' && <QrScanner onCode={onScanned} onClose={closeOverlay} words={words} />}
+        {mode === 'type' && <CodePad value={code} onChange={updateCode} onSubmit={runCheck} onClose={closeOverlay} words={words} />}
         {mode === 'checking' && (
-          <div className="gc-checking" role="status"><span className="gc-spinner" /> <strong>Checking…</strong></div>
+          <div className="gc-checking" role="status"><span className="gc-spinner" /> <strong>{words.checking}</strong></div>
         )}
         {mode === 'result' && result && (
-          <GateAnswer result={result} onScan={() => setMode('scan')} onDone={() => setMode('home')} />
+          <GateAnswer result={result} onScan={() => setMode('scan')} onDone={() => setMode('home')} words={words} />
         )}
         </div>,
         document.body

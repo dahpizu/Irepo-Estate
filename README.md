@@ -178,4 +178,5 @@ Built for guards who may not read well: pictures, colours, sound and very large 
 - Choose **IN / OUT** and **WALKING / CAR** with big picture buttons (the choice is remembered).
 - **SCAN** opens the camera and reads the QR code on a gate pass or visitor code; a torch button appears on phones that have one. Phones without a built-in QR reader use the small `jsqr` library, downloaded only when the camera opens.
 - **TYPE CODE** shows a large keypad with only the 32 characters a code can contain; it checks automatically after the 6th character.
+- Language switch at the top: **English, Yorùbá, Hausa, Pidgin** (remembered on the phone). Words live in `src/lib/gateLanguage.js`; spoken words use a matching phone voice when there is one, otherwise English.
 - The answer fills the screen: green **LET IN** or red **STOP**, with a beep, a vibration and a spoken word (sound can be switched off). It shows the name, the home, group size as person icons, and car plates.
