@@ -42,6 +42,28 @@ visitor codes for residents without a smartphone (Residents → Access code). La
 names of the people living there. Residents never read census tables directly; the
 portal reads only through `my_portal()`.
 
+**Buildings.** Every property is a flat, shop or unit inside a registered building
+(Buildings page). A new property must name its building, and a person can only be
+registered to a property that has one, so every resident traces to a building on a
+street. Admins can assign a building to older properties (Properties → Assign).
+
+**Notifications.** The bell (staff top bar and resident portal) shows live alerts, and
+phone/browser pop-ups once the person allows them:
+- residents and landlords: their pass used or refused at the gate, visitors arriving,
+  leaving or turned away, visitor codes made or cancelled by the office, gate pass
+  ready or cancelled, a welcome message, and (landlords) new residents in their building;
+- security: every new visitor code (who is expected, for whom, when);
+- zone admins: records waiting for approval (central admins if the zone has none);
+  central admins: records waiting for final approval;
+- whoever registered a record: when it is approved or rejected.
+
+They are written by database triggers into `public.notifications`, which each person
+can read only for themselves; older than 90 days are cleared. Pop-ups appear while the
+app is open in a tab.
+
+**Gate history.** The portal's History tab lists the person's own entries and exits and
+their visitors' (last 60 days). Nobody else's movements are shown.
+
 - Gate log entries are written only by the code-check function, so nobody can add a fake entry.
 - A resident who stops being approved loses their access code automatically.
 - There is no public sign-up. Staff accounts are created by admins; accounts with

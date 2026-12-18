@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import {
-  AlertCircle, Building2, Car, CheckCircle2, Clock, Copy, House, LogOut,
-  MessageCircle, Plus, RefreshCw, Share2, ShieldCheck, Ticket, Users, X
+  AlertCircle, Building2, Car, CheckCircle2, Clock, Copy, History, House, LogIn, LogOut,
+  MessageCircle, Plus, RefreshCw, Share2, ShieldAlert, ShieldCheck, Ticket, Users, X
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useProfile } from '../lib/profile'
+import NotificationBell from './NotificationBell'
 import './ResidentPortal.css'
 
 const typeLabels = {
@@ -134,6 +135,7 @@ export default function ResidentPortal({ initialTab = 'pass' }) {
   const tabs = [
     { id: 'pass', label: 'My pass', icon: ShieldCheck },
     { id: 'visitors', label: 'Visitors', icon: Ticket },
+    { id: 'history', label: 'History', icon: History },
     { id: 'home', label: 'My home', icon: House },
     ...(isLandlord ? [{ id: 'buildings', label: 'My buildings', icon: Building2 }] : [])
   ]
@@ -146,6 +148,11 @@ export default function ResidentPortal({ initialTab = 'pass' }) {
           <div><strong>Irepo Estate</strong><span>Resident portal</span></div>
         </div>
         <div className="rp-user">
+          <NotificationBell
+            profileId={profile?.id}
+            onNew={refresh}
+            onOpenLink={link => setTab(['pass', 'visitors', 'history', 'home', 'buildings'].includes(link) ? link : 'pass')}
+          />
           <div className="rp-avatar" aria-hidden="true">{initials}</div>
           <button type="button" className="rp-icon-button" onClick={() => supabase.auth.signOut()} aria-label="Sign out" title="Sign out">
             <LogOut size={18} />
@@ -185,6 +192,7 @@ export default function ResidentPortal({ initialTab = 'pass' }) {
           <>
             {tab === 'pass' && <PassTab homes={homes} />}
             {tab === 'visitors' && <VisitorsTab homes={approvedHomes} visitors={data.visitors || []} onChanged={refresh} notify={notify} />}
+            {tab === 'history' && <HistoryTab entries={data.gate_history || []} />}
             {tab === 'home' && <HomeTab homes={homes} />}
             {tab === 'buildings' && isLandlord && <BuildingsTab properties={data.landlord_properties} />}
           </>
@@ -499,6 +507,72 @@ function CreatedVisitor({ visitor, home, notify, onDone }) {
   )
 }
 
+function dayHeading(value) {
+  const date = new Date(value)
+  const today = new Date()
+  const yesterday = new Date()
+  yesterday.setDate(today.getDate() - 1)
+  if (date.toDateString() === today.toDateString()) return 'Today'
+  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday'
+  return date.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'short' })
+}
+
+function HistoryTab({ entries }) {
+  const [filter, setFilter] = useState('all')
+  const shown = entries.filter(entry => filter === 'all' || (filter === 'me' ? entry.event_type !== 'visitor' : entry.event_type === 'visitor'))
+  const days = []
+  for (const entry of shown) {
+    const heading = dayHeading(entry.occurred_at)
+    if (days.at(-1)?.heading !== heading) days.push({ heading, entries: [] })
+    days.at(-1).entries.push(entry)
+  }
+
+  return (
+    <div className="rp-stack">
+      <div className="rp-filter" role="tablist" aria-label="Show">
+        {[['all', 'All'], ['me', 'Me'], ['visitors', 'My visitors']].map(([id, label]) => (
+          <button key={id} type="button" role="tab" aria-selected={filter === id} className={filter === id ? 'active' : ''} onClick={() => setFilter(id)}>{label}</button>
+        ))}
+      </div>
+
+      {days.length === 0 ? (
+        <div className="rp-empty">
+          <History size={26} />
+          <p>No gate activity yet.</p>
+          <span>Each time your pass or a visitor code is used at the gate, it shows here.</span>
+        </div>
+      ) : days.map(day => (
+        <section className="rp-card" key={day.heading}>
+          <h2>{day.heading}</h2>
+          <ul className="rp-history">
+            {day.entries.map(entry => {
+              const refused = entry.result !== 'allowed'
+              const entering = entry.direction === 'entry'
+              const Icon = refused ? ShieldAlert : entering ? LogIn : LogOut
+              const who = entry.event_type === 'visitor' ? entry.who : 'You'
+              const party = entry.party_size > 1 ? ` (group of ${entry.party_size})` : ''
+              const action = refused ? 'turned away' : entering ? 'came in' : 'went out'
+              return (
+                <li key={entry.id}>
+                  <span className={`rp-history-icon ${refused ? 'bad' : entering ? 'in' : 'out'}`}><Icon size={16} /></span>
+                  <div className="rp-list-main">
+                    <strong>{who}{party} {action}</strong>
+                    <span>{entry.gate_type === 'vehicle' ? 'Vehicle gate' : 'Pedestrian gate'}{entry.event_type === 'visitor' ? ' · Visitor' : ''}</span>
+                    {refused && entry.reason && <span className="rp-history-reason">{entry.reason}</span>}
+                  </div>
+                  <time dateTime={entry.occurred_at}>{new Date(entry.occurred_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      ))}
+
+      <p className="rp-muted small center">Showing the last 60 days. Only you can see this history.</p>
+    </div>
+  )
+}
+
 function HomeTab({ homes }) {
   return (
     <div className="rp-stack">
@@ -507,7 +581,10 @@ function HomeTab({ homes }) {
           <h2>{home.address}</h2>
           <dl className="rp-facts">
             <dt>Your role</dt><dd>{typeLabels[home.resident_type] || home.resident_type}</dd>
+            {home.building_code && <><dt>Building</dt><dd>{home.building_name || home.building_code}{home.street_name ? `, ${home.street_name}` : ''}</dd></>}
+            {home.unit_label && <><dt>Flat / unit</dt><dd>{home.unit_label}</dd></>}
             <dt>Zone</dt><dd>{home.zone_name}</dd>
+            {home.building_code && <><dt>Building code</dt><dd className="rp-mono">{home.building_code}</dd></>}
             <dt>Property</dt><dd className="rp-mono">{home.property_code}</dd>
             {home.household_code && <><dt>Household</dt><dd className="rp-mono">{home.household_code}</dd></>}
             {home.person_code && <><dt>Resident ID</dt><dd className="rp-mono">{home.person_code}</dd></>}
@@ -563,7 +640,7 @@ function BuildingsTab({ properties }) {
             {property.units.map(unit => (
               <div className="rp-unit" key={unit.property_code}>
                 <div className="rp-unit-head">
-                  <strong>{unit.property_name || unit.address}</strong>
+                  <strong>{unit.unit_label || unit.property_name || unit.address}</strong>
                   <span className="rp-mono">{unit.property_code}</span>
                 </div>
                 {unit.people.length === 0 ? <p className="rp-muted small">No approved residents recorded.</p> : (

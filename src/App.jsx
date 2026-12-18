@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import {
   LayoutDashboard, House, Users, Car, ShieldCheck,
-  ClipboardCheck, Search, Bell, Plus, Menu, X, ChevronDown,
+  ClipboardCheck, Search, Plus, Menu, X, ChevronDown,
   MapPin, Building2, UserRound, Clock, Download, Filter,
   CheckCircle2, AlertCircle, LogOut, QrCode,
   ArrowUpRight, Activity, KeyRound
@@ -11,6 +11,7 @@ import { supabase } from './lib/supabase'
 import { useProfile } from './lib/profile'
 import { formatPhone, normalizePhone } from './lib/phone'
 import { Empty, PropertyTable, Status } from './components/RecordDisplay'
+import NotificationBell from './components/NotificationBell'
 
 // Only central admins open this page, so load it on demand.
 const CensusCampaigns = lazy(() => import('./components/CensusCampaigns'))
@@ -39,6 +40,20 @@ const navGroups = [
   { label: 'OVERVIEW', items: [{ id: 'Dashboard', icon: LayoutDashboard }, { id: 'Properties', icon: House }, { id: 'Buildings', icon: Building2 }, { id: 'Residents', icon: Users }, { id: 'Households', icon: Users }, { id: 'Vehicles', icon: Car }] },
   { label: 'MANAGEMENT', items: [{ id: 'Street Management', icon: Building2 }, { id: 'Census Campaigns', icon: ClipboardCheck }, { id: 'Staff & Security', icon: ShieldCheck }, { id: 'Approvals', icon: ClipboardCheck }, { id: 'Access Logs', icon: Activity }] },
 ]
+
+// "12 Alade Street", or "Flat 2, 12 Alade Street" for a unit inside it.
+function buildingAddress(building, unitLabel) {
+  if (!building) return ''
+  const street = [building.physicalHouseNumber, building.street].filter(Boolean).join(' ')
+  return [unitLabel?.trim(), street].filter(Boolean).join(', ')
+}
+
+function buildingLabel(building) {
+  const place = [building.physicalHouseNumber && `No. ${building.physicalHouseNumber}`, building.street].filter(Boolean).join(' ')
+  const name = building.name ? ` (${building.name})` : ''
+  const status = building.status === 'approved' ? '' : ` · ${building.status.replace('_', ' ')}`
+  return `${building.code} — ${place}${name}${status}`
+}
 
 function App() {
   const [requestedPage, setPage] = useState(() => {
@@ -83,6 +98,7 @@ function App() {
   const [notice, setNotice] = useState('')
   const [securityCredentials, setSecurityCredentials] = useState(null)
   const [phoneEdit, setPhoneEdit] = useState(null)
+  const [buildingAssign, setBuildingAssign] = useState(null)
   const [staffActionBusy, setStaffActionBusy] = useState('')
   const [accessCodeResident, setAccessCodeResident] = useState(null)
   const [form, setForm] = useState({})
@@ -474,7 +490,7 @@ function App() {
 
       const { data, error } = await supabase
         .from('properties')
-        .select('id, property_code, address, property_name, property_type, status, zone_id')
+        .select('id, property_code, address, property_name, property_type, status, zone_id, building_id, unit_label')
         .order('created_at', { ascending: false })
 
       if (cancelled) return
@@ -516,6 +532,8 @@ function App() {
         type: item.property_type,
         owner: item.property_name || 'Not recorded',
         status: item.status,
+        buildingId: item.building_id || null,
+        unitLabel: item.unit_label || '',
         residents: 0
       }))
 
@@ -956,6 +974,7 @@ function App() {
     }
   }, [page, canReviewBuildings, currentRole, currentZoneId, buildings])
 
+  const buildingsById = useMemo(() => Object.fromEntries(buildings.map(item => [item.id, item])), [buildings])
   const filteredBuildings = useMemo(() => buildings.filter(item =>
     (zone === 'All Zones' || item.zone === zone) &&
     `${item.code} ${item.streetCode} ${item.street} ${item.physicalHouseNumber} ${item.name} ${item.status}`
@@ -1063,6 +1082,24 @@ function App() {
       // No JSON body; use the fallback.
     }
     return error?.message || fallback
+  }
+
+  async function saveBuildingAssign(event) {
+    event.preventDefault()
+    if (!buildingAssign?.buildingId) return notify('Choose the building this property is in.')
+    setStaffActionBusy(buildingAssign.id)
+    const { error } = await supabase.rpc('assign_property_building', {
+      p_property_id: buildingAssign.id,
+      p_building_id: buildingAssign.buildingId,
+      p_unit_label: buildingAssign.unitLabel?.trim() || null
+    })
+    setStaffActionBusy('')
+    if (error) return notify(`Building not saved: ${error.message}`)
+    setProperties(old => old.map(item => item.id === buildingAssign.id
+      ? { ...item, buildingId: buildingAssign.buildingId, unitLabel: buildingAssign.unitLabel?.trim() || '' }
+      : item))
+    setBuildingAssign(null)
+    notify('Building saved. Residents can now be registered to this property.')
   }
 
   async function savePhoneEdit(event) {
@@ -1395,9 +1432,14 @@ function App() {
     }
 
     if (modal === 'Property') {
-      if (!form.address?.trim() || !form.owner?.trim()) {
-        return notify('Enter the property address and owner.')
+      const propertyBuilding = buildings.find(item => item.id === form.buildingId)
+      if (!propertyBuilding) {
+        return notify('Choose the building this property is in.')
       }
+      if (!form.owner?.trim()) {
+        return notify('Enter the landlord or registered owner.')
+      }
+      const propertyAddress = buildingAddress(propertyBuilding, form.unitLabel)
 
       if (!supabase) {
         return notify('Supabase is not configured. Property was not saved.')
@@ -1438,13 +1480,15 @@ function App() {
         .from('properties')
         .insert({
           zone_id: zoneRow.id,
-          address: form.address.trim(),
+          building_id: propertyBuilding.id,
+          unit_label: form.unitLabel?.trim() || null,
+          address: propertyAddress,
           property_name: form.owner.trim(),
           property_type: databasePropertyType,
           status: 'pending_zone',
           created_by: (await supabase.auth.getUser()).data.user?.id
         })
-        .select('id, property_code, address, property_name, property_type, status, zone_id')
+        .select('id, property_code, address, property_name, property_type, status, zone_id, building_id, unit_label')
         .single()
 
       if (saveError || !savedProperty) {
@@ -1459,6 +1503,8 @@ function App() {
         type: savedProperty.property_type,
         owner: savedProperty.property_name || 'Not recorded',
         status: savedProperty.status,
+        buildingId: savedProperty.building_id,
+        unitLabel: savedProperty.unit_label || '',
         residents: 0
       }, ...old.filter(item => item.id !== savedProperty.id)])
       setCloudPropertyCount(count => (count ?? 0) + 1)
@@ -2093,7 +2139,7 @@ function App() {
           <div className="breadcrumb">Irepo Estate <span>/</span> <strong>{pageTitle}</strong></div>
           <div className="topbar-right">
             <div className="sync-indicator"><span className="status-dot" /> Live data</div>
-            {isAdmin && <button className="icon-button notification-button" aria-label="Notifications" onClick={() => { setPage('Approvals'); setMobileMenu(false) }}><Bell size={19} />{approvals.length > 0 && <i />}</button>}
+            <NotificationBell profileId={profile?.id} onOpenLink={link => { if (!isSecurity && link !== 'Gate Check') setPage(link); setMobileMenu(false) }} />
             <div className="top-avatar">{currentInitials}</div>
           </div>
         </header>
@@ -2147,7 +2193,7 @@ function App() {
                 {isAdmin && <button className="button button-secondary full-button" onClick={() => setPage('Approvals')}>Review approval queue <ArrowUpRight size={15} /></button>}
               </section>
             </div>
-            <section className="panel recent-panel"><div className="panel-heading"><div><h2>Recently registered properties</h2><p>Latest property census records</p></div><button className="text-button" onClick={() => setPage('Properties')}>View all <ArrowUpRight size={15} /></button></div><PropertyTable items={[...properties].slice(-4).reverse()} onDelete={removeProperty} compact /></section>
+            <section className="panel recent-panel"><div className="panel-heading"><div><h2>Recently registered properties</h2><p>Latest property census records</p></div><button className="text-button" onClick={() => setPage('Properties')}>View all <ArrowUpRight size={15} /></button></div><PropertyTable items={[...properties].slice(-4).reverse()} onDelete={removeProperty} buildingsById={buildingsById} compact /></section>
           </>)}
 
           {page === 'Street Management' && (
@@ -2271,7 +2317,7 @@ function App() {
             </div>
           </section>}
 
-          {page === 'Properties' && <section className="panel data-panel"><div className="panel-heading"><div><h2>Property register</h2><p>{filteredProperties.length} records found</p></div><span className="count-pill">4 zones</span></div><PropertyTable items={filteredProperties} onDelete={removeProperty} /></section>}
+          {page === 'Properties' && <section className="panel data-panel"><div className="panel-heading"><div><h2>Property register</h2><p>{filteredProperties.length} records found</p></div><span className="count-pill">4 zones</span></div><PropertyTable items={filteredProperties} onDelete={removeProperty} buildingsById={buildingsById} onAssignBuilding={isAdmin ? property => setBuildingAssign({ id: property.id, code: property.code, address: property.address, zone: property.zone, buildingId: property.buildingId || '', unitLabel: property.unitLabel || '' }) : undefined} /></section>}
 
           {page === 'Residents' && <section className="panel data-panel"><div className="panel-heading"><div><h2>People register</h2><p>{filteredResidents.length} residents, landlords and tenants</p></div></div><div className="table-scroll"><table><thead><tr><th>PERSON</th><th>PROPERTY</th><th>ZONE</th><th>ROLE</th><th>PHONE</th><th>STATUS</th>{canManageAccessCodes && <th>ACCESS</th>}</tr></thead><tbody>{filteredResidents.map(p => <tr key={p.id}><td><div className="person-cell"><div className="mini-avatar"><UserRound size={15} /></div><strong>{p.name}</strong></div></td><td className="code-cell">{p.property}</td><td>{p.zone}</td><td>{p.role}</td><td>{p.phone}</td><td><Status value={p.status} /></td>{canManageAccessCodes && <td>{p.rawStatus === 'approved' ? <button type="button" className="text-button" onClick={() => setAccessCodeResident(p)}><KeyRound size={13} /> Access &amp; portal</button> : <span className="muted-cell">After approval</span>}</td>}</tr>)}</tbody></table>{filteredResidents.length === 0 && <Empty />}</div></section>}
 
@@ -2483,6 +2529,32 @@ function App() {
 
       {accessCodeResident && <Suspense fallback={null}><AccessCodeModal resident={accessCodeResident} onClose={() => setAccessCodeResident(null)} notify={notify} onAccountReady={id => setResidents(old => old.map(item => item.id === id ? { ...item, hasPortalAccount: true } : item))} /></Suspense>}
 
+      {buildingAssign && <div className="modal-backdrop" role="presentation">
+        <form className="modal" role="dialog" aria-modal="true" aria-labelledby="building-assign-title" onSubmit={saveBuildingAssign}>
+          <div className="modal-heading">
+            <div>
+              <span className="eyebrow">PROPERTY BUILDING</span>
+              <h2 id="building-assign-title">{buildingAssign.address}</h2>
+              <p>{buildingAssign.code} · Choose the building this home is in so its residents can be traced to it.</p>
+            </div>
+            <button type="button" className="icon-button" onClick={() => setBuildingAssign(null)} aria-label="Close"><X size={19} /></button>
+          </div>
+          <label>Building *
+            <select required autoFocus value={buildingAssign.buildingId} onChange={e => setBuildingAssign({ ...buildingAssign, buildingId: e.target.value })}>
+              <option value="">Select the building</option>
+              {buildings.filter(item => item.zone === buildingAssign.zone && item.status !== 'rejected').map(item => <option key={item.id} value={item.id}>{buildingLabel(item)}</option>)}
+            </select>
+          </label>
+          <label>Flat / unit
+            <input placeholder="e.g. Flat 2 — leave empty if the whole building is one home" value={buildingAssign.unitLabel} onChange={e => setBuildingAssign({ ...buildingAssign, unitLabel: e.target.value })} />
+          </label>
+          <div className="modal-actions">
+            <button type="button" className="button button-secondary" onClick={() => setBuildingAssign(null)}>Cancel</button>
+            <button type="submit" className="button button-primary" disabled={staffActionBusy === buildingAssign.id}>{staffActionBusy === buildingAssign.id ? 'Saving…' : 'Save building'}</button>
+          </div>
+        </form>
+      </div>}
+
       {phoneEdit && <div className="modal-backdrop" role="presentation">
         <form className="modal" role="dialog" aria-modal="true" aria-labelledby="phone-edit-title" onSubmit={savePhoneEdit}>
           <div className="modal-heading">
@@ -2600,7 +2672,15 @@ function App() {
         </>}
 
         {modal === 'Property' && <>
-          <label>Property address *<input required autoFocus placeholder="e.g. 12 Unity Crescent" value={form.address || ''} onChange={e => setForm({ ...form, address: e.target.value })} /></label>
+          <label>Building *
+            <select required autoFocus value={form.buildingId || ''} onChange={e => setForm({ ...form, buildingId: e.target.value })}>
+              <option value="">Select the building</option>
+              {buildings.filter(item => item.zone === form.zone && item.status !== 'rejected').map(item => <option key={item.id} value={item.id}>{buildingLabel(item)}</option>)}
+            </select>
+            <small>{buildings.some(item => item.zone === form.zone && item.status !== 'rejected') ? 'Every home must be in a registered building so residents can be traced to it.' : 'No buildings in this zone yet. Register it first on the Buildings page.'}</small>
+          </label>
+          <label>Flat / unit<input placeholder="e.g. Flat 2, Shop 4 — leave empty if the whole building is one home" value={form.unitLabel || ''} onChange={e => setForm({ ...form, unitLabel: e.target.value })} /></label>
+          {form.buildingId && <p className="form-preview">Address: <strong>{buildingAddress(buildings.find(item => item.id === form.buildingId), form.unitLabel)}</strong></p>}
           <label>Property type<select value={form.type || 'Residential'} onChange={e => setForm({ ...form, type: e.target.value })}>{['Residential', 'Shop', 'Church', 'Factory', 'Mixed-use', 'Other'].map(t => <option key={t}>{t}</option>)}</select></label>
           <label>Landlord / registered owner *<input required placeholder="Full name or organisation" value={form.owner || ''} onChange={e => setForm({ ...form, owner: e.target.value })} /></label>
         </>}
@@ -2641,7 +2721,7 @@ function App() {
             />
           </label>
           <label><input type="checkbox" checked={form.jobOpportunitiesOptIn === true} onChange={e => setForm({ ...form, jobOpportunitiesOptIn: e.target.checked })} /> I would like to hear about estate job opportunities</label>
-          <label>Building / property *<select required value={form.property || ''} onChange={e => setForm({ ...form, property: e.target.value })}><option value="">Select a building</option>{properties.filter(item => item.zone === form.zone).map(item => <option key={item.id} value={item.code}>{item.code} — {item.address}</option>)}</select></label>
+          <label>Building / property *<select required value={form.property || ''} onChange={e => setForm({ ...form, property: e.target.value })}><option value="">Select the home</option>{properties.filter(item => item.zone === form.zone).map(item => <option key={item.id} value={item.code} disabled={!item.buildingId}>{item.code} — {item.address}{item.buildingId ? '' : ' (no building yet)'}</option>)}</select><small>Homes without a building can't take residents. An administrator can assign the building on the Properties page.</small></label>
         </>}
         {modal === 'Household' && <>
           <label>Building / property *
