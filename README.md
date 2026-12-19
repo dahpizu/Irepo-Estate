@@ -187,3 +187,8 @@ Built for guards who may not read well: pictures, colours, sound and very large 
 - The site owner (the account in `private.site_owners`, set to 08000000000) gets a bell alert, and a phone alert if those are on, when someone opens the site or signs in. The owner's own devices are recognised and never trigger alerts.
 - **Site Visits** page (Management menu, owner only): opens, devices and sign-ins for today / 7 / 30 days; each visit as a card showing the steps taken; last sign-in per account.
 - Database side: `supabase/migrations/20261218240000_site_visits.sql`.
+
+### Buildings page and app updates
+
+- **Buildings** shows totals (buildings, homes, shops, empty units, people, cars), then every building grouped by street in gate order: landlord, an occupancy bar, each flat/shop with who lives there, and people/car counts. Tap a card for phones, roles and plates. "Needs attention" filters buildings with no landlord, empty units or no approval yet. A table view is still there.
+- **Update app** (top bar) replaces the old "Live data" label. It checks for a newer release every 10 minutes and when the app comes back to the screen; tapping it fetches the newest version, clears the offline copy and reloads.

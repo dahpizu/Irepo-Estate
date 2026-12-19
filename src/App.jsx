@@ -13,6 +13,7 @@ import { useProfile } from './lib/profile'
 import { formatPhone, normalizePhone } from './lib/phone'
 import { Empty, PropertyTable, Status } from './components/RecordDisplay'
 import MadeBy from './components/MadeBy'
+import UpdateApp from './components/UpdateApp'
 import NotificationBell from './components/NotificationBell'
 import { forgetThisDevice } from './lib/push'
 import { clearOfflineData } from './lib/offlineGate'
@@ -23,6 +24,7 @@ const CensusCampaigns = lazy(() => import('./components/CensusCampaigns'))
 const AccessCodeModal = lazy(() => import('./components/AccessCodeModal'))
 const AccessLogs = lazy(() => import('./components/AccessLogs'))
 const SiteVisits = lazy(() => import('./components/SiteVisits'))
+const BuildingsBoard = lazy(() => import('./components/BuildingsBoard'))
 const GateCheck = lazy(() => import('./components/GateCheck'))
 const CensusReviewQueue = lazy(() => import('./components/CensusReviewQueue'))
 
@@ -2076,9 +2078,9 @@ function App() {
     return { name, total, approved, percent: total ? Math.round(approved / total * 100) : 0 }
   })
 
-  const currentInitials = (currentFullName || 'EA')
-    .trim().split(/\s+/).slice(0, 2)
-    .map(part => part[0]).join('').toUpperCase()
+  const currentInitials = ((currentFullName || 'EA').replace(/[^A-Za-z\s]/g, ' ')
+    .trim().split(/\s+/).filter(Boolean).slice(0, 2)
+    .map(part => part[0]).join('').toUpperCase()) || 'EA'
   const currentZoneName = availableZones.find(
     zone => zone.id === currentZoneId
   )?.name
@@ -2164,7 +2166,7 @@ function App() {
           <button className="icon-button menu-trigger" aria-label="Open menu" onClick={() => setMobileMenu(true)}><Menu size={21} /></button>
           <div className="breadcrumb">Irepo Estate <span>/</span> <strong>{pageTitle}</strong></div>
           <div className="topbar-right">
-            <div className={`sync-indicator ${isOnline ? '' : 'is-offline'}`}><span className="status-dot" /> {isOnline ? 'Live data' : 'Offline'}</div>
+            <UpdateApp online={isOnline} />
             <NotificationBell profileId={profile?.id} onOpenLink={link => { if (!isSecurity && link !== 'Gate Check') setPage(link); setMobileMenu(false) }} />
             <div className="top-avatar" title={currentFullName || ''}>{currentInitials}</div>
             <button type="button" className="signout-button" onClick={handleSignOut}><LogOut size={16} /><span>Sign out</span></button>
@@ -2348,44 +2350,11 @@ function App() {
 
           {page === 'Census Campaigns' && <Suspense fallback={<div className="empty-state"><p>Loading census campaigns…</p></div>}><CensusCampaigns currentRole={currentRole} availableZones={availableZones} notify={notify} /></Suspense>}
 
-          {page === 'Buildings' && <section className="panel data-panel">
-            <div className="panel-heading">
-              <div>
-                <h2>Building register</h2>
-                <p>{cloudBuildingError ? 'Could not load building records.' : !cloudBuildingsLoaded ? 'Loading buildings from Supabase…' : `${filteredBuildings.length} building records found`}</p>
-              </div>
-              <span className="count-pill">Cloud records</span>
-            </div>
-            {cloudBuildingError
-              ? <div className="empty-state"><AlertCircle size={24} /><p>Buildings could not be loaded from Supabase.</p><small>{cloudBuildingError}</small></div>
-              : !cloudBuildingsLoaded
-                ? <div className="empty-state"><p>Loading building records…</p></div>
-                : <div className="table-scroll">
-                    <table>
-                      <thead><tr><th>BUILDING CODE</th><th>STREET</th><th>PHYSICAL HOUSE NO.</th><th>BUILDING NAME</th><th>ZONE</th><th>STATUS</th><th>ACTION</th></tr></thead>
-                      <tbody>
-                        {filteredBuildings.map(item => <tr key={item.id}>
-                          <td className="code-cell"><strong>{item.code}</strong></td>
-                          <td>{item.streetCode ? `${item.streetCode} — ` : ''}{item.street}</td>
-                          <td>{item.physicalHouseNumber || '—'}</td>
-                          <td>{item.name || '—'}</td>
-                          <td>{item.zone}</td>
-                          <td><Status value={item.status} /></td>
-                          <td>
-                            {String(item.status).toLowerCase() === 'draft'
-                              ? <button type="button" className="button button-secondary" onClick={() => submitBuildingForReview(item)}>Submit for Review</button>
-                              : <span>—</span>}
-                          </td>
-                        </tr>)}
-                      </tbody>
-                    </table>
-                    {filteredBuildings.length === 0 && <Empty />}
-                  </div>}
-            <div className="role-notice">
-              <Building2 size={17} />
-              <span>Buildings are registered separately from properties and households. Existing sample records have not been linked to buildings.</span>
-            </div>
-          </section>}
+          {page === 'Buildings' && (cloudBuildingError
+            ? <section className="panel"><div className="empty-state"><AlertCircle size={24} /><p>Buildings could not be loaded.</p><small>{cloudBuildingError}</small></div></section>
+            : !cloudBuildingsLoaded
+              ? <section className="panel"><div className="empty-state"><p>Loading buildings…</p></div></section>
+              : <Suspense fallback={pageLoading}><BuildingsBoard buildings={filteredBuildings} properties={properties} residents={residents} vehicles={vehicles} streets={availableStreets} onSubmitForReview={submitBuildingForReview} /></Suspense>)}
 
           {page === 'Properties' && <section className="panel data-panel"><div className="panel-heading"><div><h2>Property register</h2><p>{filteredProperties.length} records found</p></div><span className="count-pill">4 zones</span></div><PropertyTable items={filteredProperties} onDelete={removeProperty} buildingsById={buildingsById} onAssignBuilding={isAdmin ? property => setBuildingAssign({ id: property.id, code: property.code, address: property.address, zone: property.zone, buildingId: property.buildingId || '', unitLabel: property.unitLabel || '' }) : undefined} /></section>}
 

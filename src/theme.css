@@ -325,3 +325,35 @@ tbody tr:hover { background: #f6f8fb; }
   .form-row label { margin: 14px 0 0; }
   .footer { align-items: flex-start; }
 }
+
+/* ---------- Update app button (top bar) ---------- */
+.update-app {
+  position: relative;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 13px;
+  border: 1px solid #bfe0cd;
+  border-radius: 20px;
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: background-color .18s, color .18s, border-color .18s, transform .12s;
+}
+.update-app:hover:not(:disabled) { background: #dcefe4; }
+.update-app:active:not(:disabled) { transform: scale(.96); }
+.update-app.has-update { background: var(--brand); border-color: var(--brand); color: #fff; animation: update-glow 2.4s ease-in-out infinite; }
+.update-app.has-update:hover { background: var(--brand-600); }
+.update-app i { position: absolute; top: -3px; right: -3px; width: 11px; height: 11px; border: 2px solid #fff; border-radius: 50%; background: #e0a100; }
+.update-app.is-offline { border-color: #ecd3a4; background: var(--warn-soft); color: var(--warn); cursor: default; }
+.update-app.updating { opacity: .8; cursor: wait; }
+.update-app .spinning { animation: spin .8s linear infinite; }
+@keyframes update-glow { 0%, 100% { box-shadow: 0 0 0 0 rgba(30, 56, 89, .35); } 50% { box-shadow: 0 0 0 6px rgba(30, 56, 89, 0); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (max-width: 700px) {
+  .update-app { height: 34px; padding: 0 10px; font-size: 12px; gap: 5px; }
+}
+@media (max-width: 440px) { .update-app .ua-extra { display: none; } }
